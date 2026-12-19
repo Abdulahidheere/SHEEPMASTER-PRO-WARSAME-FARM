@@ -1,0 +1,127 @@
+-- SheepMaster Pro: everything in one file. Safe to run again.
+-- BEFORE running: create the two users in Authentication > Users,
+-- then change ONLY the emails (2 or 3) at the very bottom of this file.
+begin;
+-- SheepMaster Pro: run once in Supabase > SQL Editor
+create table if not exists public.profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  full_name text,
+  role text not null check (role in ('admin','worker','vet','finance'))
+);
+
+create table if not exists public.records (
+  collection text not null check (collection in
+    ('animals','breeding','health','feeding','finance','inventory','employees','weights','photos','settings','debts')),
+  id text not null,
+  data jsonb not null,
+  deleted boolean not null default false,
+  updated_at timestamptz not null default now(),
+  updated_by uuid,
+  primary key (collection, id)
+);
+
+alter table public.records drop constraint if exists records_collection_check;
+alter table public.records add constraint records_collection_check check (collection in
+    ('animals','breeding','health','feeding','finance','inventory','employees','weights','photos','settings','debts'));
+
+create or replace function public.my_role() returns text
+language sql stable security definer set search_path = '' as
+$$ select role from public.profiles where user_id = auth.uid() $$;
+
+create or replace function public.can_write(c text) returns boolean
+language sql stable set search_path = '' as
+$$ select coalesce(case public.my_role()
+     when 'admin'   then true
+     when 'worker'  then c in ('animals','breeding','health','feeding','inventory','weights','photos')
+     when 'vet'     then c in ('animals','breeding','health','weights','photos')
+     when 'finance' then c in ('finance','feeding','inventory','debts')
+   end, false) $$;
+
+create or replace function public.can_read(c text) returns boolean
+language sql stable set search_path = '' as
+$$ select public.can_write(c) or coalesce(public.my_role() is not null and c = 'settings', false) or coalesce(public.my_role() = 'finance' and c in ('animals','weights','photos'), false) $$;
+
+create or replace function public.stamp() returns trigger language plpgsql set search_path = '' as
+$$ begin new.updated_at := now(); new.updated_by := auth.uid(); return new; end $$;
+create or replace trigger stamp before insert or update on public.records
+  for each row execute function public.stamp();
+
+alter table public.profiles enable row level security;
+alter table public.records  enable row level security;
+
+-- Each user can only see their own role. Roles are changed in the dashboard.
+drop policy if exists own_profile on public.profiles;
+create policy own_profile on public.profiles for select to authenticated
+  using (user_id = auth.uid());
+
+drop policy if exists read_records on public.records;
+create policy read_records on public.records for select to authenticated
+  using (public.can_read(collection));
+drop policy if exists add_records on public.records;
+create policy add_records on public.records for insert to authenticated
+  with check (public.can_write(collection));
+drop policy if exists edit_records on public.records;
+create policy edit_records on public.records for update to authenticated
+  using (public.can_write(collection)) with check (public.can_write(collection));
+-- No delete policy: the app marks records as deleted so other devices learn about it.
+
+revoke all on public.profiles, public.records from anon, authenticated;
+grant select on public.profiles to authenticated;
+grant select, insert, update on public.records to authenticated;
+
+-- Run once in Supabase > SQL Editor (after schema.sql).
+-- Adds a "backup" role that can read everything and change nothing.
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check
+  check (role in ('admin','worker','vet','finance','backup'));
+
+create or replace function public.can_read(c text) returns boolean
+language sql stable set search_path = '' as
+$$ select public.can_write(c) or coalesce(public.my_role() is not null and c = 'settings', false)
+     or coalesce(public.my_role() = 'backup', false)
+     or coalesce(public.my_role() = 'finance' and c in ('animals','weights','photos'), false) $$;
+
+
+-- change history (tamper-proof: users cannot write or edit it)
+create table if not exists public.audit (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  who text, action text, collection text, record_id text, old jsonb, new jsonb
+);
+create or replace function public.log_change() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' and old.data = new.data and old.deleted = new.deleted then return new; end if;
+  if new.collection = 'photos' then return new; end if;
+  insert into public.audit (who, action, collection, record_id, old, new)
+  values (
+    (select full_name from public.profiles where user_id = auth.uid()),
+    case when new.deleted then 'delete' when tg_op = 'INSERT' then 'add' else 'edit' end,
+    new.collection, new.id,
+    case when tg_op = 'UPDATE' then old.data end,
+    case when not new.deleted then new.data end);
+  return new;
+end $$;
+-- AFTER trigger: an upsert that becomes an update is logged once
+create or replace trigger log_change after insert or update on public.records
+  for each row execute function public.log_change();
+alter table public.audit enable row level security;
+drop policy if exists admin_reads_audit on public.audit;
+create policy admin_reads_audit on public.audit for select to authenticated
+  using (public.my_role() = 'admin');
+revoke all on public.audit from anon, authenticated;
+grant select on public.audit to authenticated;
+
+insert into public.profiles (user_id, full_name, role)
+select u.id, v.name, v.role
+from (values
+  ('ADIGA@example.com',  'Maamule', 'admin'),    -- <-- email-kaaga
+  ('BACKUP@example.com', 'Backup',  'backup'),   -- <-- email-ka backup
+  ('SADDEX@example.com', 'Qofka 3aad', 'worker') -- <-- ikhtiyaari: admin, worker, vet, finance
+) as v(email, name, role)
+join auth.users u on lower(u.email) = lower(v.email)
+on conflict (user_id) do update set role = excluded.role, full_name = excluded.full_name;
+commit;
+
+-- Waa inaad aragtaa 2 ama 3 saf (hal saf email kasta)
+select u.email, p.role from public.profiles p join auth.users u on u.id = p.user_id;

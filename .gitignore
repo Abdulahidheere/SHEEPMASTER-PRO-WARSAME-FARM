@@ -1,0 +1,5 @@
+site/app/
+*.zip
+__pycache__/
+.env
+sheepmaster-*.json

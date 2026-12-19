@@ -1,0 +1,136 @@
+// ---------- Supabase login + offline-first sync ----------
+var S,syncing=false,offline=false,confirmOut=false,again=false;
+const CFG=window.SM_CONFIG,KEY='sm_state';
+const blank=()=>({token:null,refresh:null,uid:null,email:'',role:null,outbox:{},rejected:[],data:empty()});
+function load(){try{S={...blank(),...JSON.parse(localStorage.getItem(KEY))}}catch(e){S=blank()}data={...empty(),...S.data};S.data=data}
+function persist(){S.data=data;localStorage.setItem(KEY,JSON.stringify(S))}
+function commit(c,id,v,deleted){const k=c+'/'+id,old=data[c][id],prev=S.outbox[k];
+ if(deleted)delete data[c][id];else data[c][id]=v;
+ S.outbox[k]={collection:c,id,data:v,deleted,n:nid()};
+ try{persist()}catch(e){if(old)data[c][id]=old;else delete data[c][id];if(prev)S.outbox[k]=prev;else delete S.outbox[k];throw e}
+ setTimeout(sync,0)}
+const api=(path,o={})=>fetch(CFG.url+path,{...o,signal:AbortSignal.timeout(20000),headers:{apikey:CFG.key,'Content-Type':'application/json',...(S.token?{Authorization:'Bearer '+S.token}:{}),...o.headers}});
+async function authed(path,o){let r=await api(path,o);if(r.status!==401)return r;
+ const t=await fetch(CFG.url+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{apikey:CFG.key,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:S.refresh})});
+ if(!t.ok){if(t.status===400||t.status===401||t.status===403){S.token=null;persist();msg=L('Fadlan mar kale gal. Xogta aan la dirin way kuu keydsan tahay.','Please sign in again. Unsynced changes are kept.')}throw Error('auth')}
+ const j=await t.json();S.token=j.access_token;S.refresh=j.refresh_token;persist();return api(path,o)}
+async function sync(){
+ if(syncing){again=true;return}
+ if(!S.token||!navigator.onLine)return refresh();
+ syncing=true;const uid=S.uid;refresh();
+ try{
+  let r=await authed('/rest/v1/profiles?select=role&user_id=eq.'+encodeURIComponent(uid));if(!r.ok)throw Error(r.status);
+  const role=(await r.json())[0]?.role||null;if(S.uid!==uid)return;
+  S.role=role;if(!role){data=empty();persist();return}
+  for(const[k,op]of Object.entries(S.outbox)){
+   r=await authed('/rest/v1/records?on_conflict=collection,id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({collection:op.collection,id:op.id,data:op.data,deleted:op.deleted})});
+   if(S.uid!==uid)return;
+   if(!r.ok){if(r.status!==400&&r.status!==403)throw Error(r.status);S.rejected.push(op)}
+   if(S.outbox[k]?.n===op.n)delete S.outbox[k];persist()}
+  const pages=async q=>{const all=[];for(let from=0;;){r=await authed(`/rest/v1/records?${q}&limit=1000&offset=${from}`);if(!r.ok)throw Error(r.status);const rows=await r.json();if(!rows.length)return all;all.push(...rows);from+=rows.length}};
+  const fresh=empty();
+  for(const x of await pages('select=collection,id,data,deleted&collection=neq.photos&order=collection,id'))if(fresh[x.collection]&&!x.deleted)fresh[x.collection][x.id]=x.data;
+  // photos are big, so only download the ones that changed
+  const seen={},want=[];
+  for(const x of await pages('select=id,updated_at,deleted&collection=eq.photos&order=id')){if(x.deleted)continue;seen[x.id]=x.updated_at;if(S.pv?.[x.id]===x.updated_at&&data.photos[x.id])fresh.photos[x.id]=data.photos[x.id];else want.push(x.id)}
+  for(let i=0;i<want.length;i+=50)for(const x of await pages(`select=id,data&collection=eq.photos&id=in.(${want.slice(i,i+50).map(encodeURIComponent).join(',')})&order=id`))fresh.photos[x.id]=x.data;
+  if(S.uid!==uid)return;S.pv=seen;
+  for(const op of Object.values(S.outbox)){if(op.deleted)delete fresh[op.collection][op.id];else fresh[op.collection][op.id]=op.data}
+  data=fresh;offline=false;persist();
+ }catch(e){offline=true}
+ finally{syncing=false;refresh();if(again){again=false;sync()}}}
+function solo(html){app.className='solo';tabs.hidden=true;side.hidden=true;main.innerHTML=`<div class="login"><img src="${LOGO}" alt="Warsame-Farm">${html}</div>`}
+function loginView(){solo(`<h1>SheepMaster Pro</h1>${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}<form id="login"><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="email" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false"></label><label>${L('Furaha sirta','Password')}<input id="password" name="password" type="password" required autocomplete="current-password"></label><button class="pri">${L('Gal','Sign in')}</button></form><button data-lang>${lang==='so'?'English':'Soomaali'}</button>`)}
+function noAccess(){solo(`<div class="note">${syncing?L('Waa la soo rarayaa…','Loading…'):offline||!navigator.onLine?L('Internet ayaa loo baahan yahay marka ugu horreysa.','Internet is needed the first time.'):L('Akoonkan weli door laguma siin. La xiriir maamulaha.','This account has no role yet. Ask the admin.')}</div><button data-sync>${L('Isku day mar kale','Try again')}</button><button class="del" data-logout>${L('Ka bax','Sign out')}</button>`)}
+// people without email sign in with a phone number (with country code).
+// It is stored as <number>@phone.example.com, a reserved domain that receives no mail.
+const PHONE='@phone.example.com';
+function loginName(t){t=String(t).trim();if(t.includes('@'))return t;const n=t.replace(/[\s()-]/g,'').replace(/^(\+|00)/,'');return /^[1-9]\d{7,14}$/.test(n)?n+PHONE:null}
+const showName=e=>e.endsWith(PHONE)?'+'+e.slice(0,-PHONE.length):e;
+async function signIn(form){const v=Object.fromEntries(new FormData(form)),b=form.querySelector('button'),who=loginName(v.email);
+ if(!who){msg=L('Geli email, ama lambarka oo leh koodhka dalka (tusaale 252612345678).','Enter an email, or a number with country code (e.g. 252612345678).');return render()}
+ b.disabled=true;
+ try{const r=await fetch(CFG.url+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:CFG.key,'Content-Type':'application/json'},body:JSON.stringify({email:who,password:v.password})});
+  if(!r.ok){msg=L('Email/lambar ama furaha sirta waa khalad.','Wrong email, number or password.');return render()}
+  const j=await r.json();
+  if(S.uid&&S.uid!==j.user.id){if(Object.keys(S.outbox).length){msg=L('Qof kale ayaa leh xog aan la dirin. Isaga ha galo marka hore.','Another user has unsynced changes here. They must sign in first.');return render()}S=blank();data=empty()}
+  Object.assign(S,{token:j.access_token,refresh:j.refresh_token,uid:j.user.id,email:j.user.email});msg='';persist();render();sync()}
+ catch(e){msg=L('Server-ka lama gaari karo. Hubi internetka iyo config.js.','Cannot reach the server. Check your internet and config.js.');render()}}
+function logout(){S=blank();data=empty();demo=null;edit=null;qr=null;prof=null;form2=null;pending=null;msg='';confirmOut=false;localStorage.removeItem(KEY);render()}
+// change history, written by the database itself; only admins can read it
+var history_=null;
+const baseSettings=settings;
+settings=function(){const names={add:L('Ku daray','Added'),edit:L('Beddelay','Changed'),delete:L('Tiray','Deleted')};
+ return baseSettings()+(S.role!=='admin'?'':`<div class="card"><h2>${L('Taariikhda isbeddelka','Change history')}</h2><button data-history>${L('Soo qaad 100-kii ugu dambeeyey','Load the last 100')}</button>${history_?`<div class="scroll"><table><tr><th>${L('Goorma','When')}</th><th>${L('Yaa','Who')}</th><th>${L('Ficil','Action')}</th><th>${L('Qayb','Section')}</th><th>${L('Kahor','Before')}</th><th>${L('Kadib','After')}</th></tr>${history_.map(h=>{const t=d=>d?esc(Object.entries(d).filter(([k])=>k!=='at').map(([k,v])=>k+': '+v).join(', ')):'';return `<tr><td>${esc(new Date(h.at).toLocaleString('en-GB'))}</td><td>${esc(h.who||'?')}</td><td>${esc(names[h.action]||h.action)}</td><td>${esc(h.collection)}</td><td>${t(h.old)}</td><td>${t(h.new)}</td></tr>`}).join('')}</table></div>`:''}</div>`)};
+document.addEventListener('click',async e=>{if(!e.target.closest('[data-history]'))return;try{const r=await authed('/rest/v1/audit?select=at,who,action,collection,old,new&order=id.desc&limit=100');if(!r.ok)throw 0;history_=await r.json();msg=''}catch(x){msg=L('Internet ayaa loo baahan yahay.','Internet is needed for the history.')}render()});
+// ---------- change and recover password ----------
+var recovery=null;
+const authCall=(path,body,token,method='POST')=>fetch(CFG.url+'/auth/v1/'+path,{method,signal:AbortSignal.timeout(20000),headers:{apikey:CFG.key,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});
+const pw=(id,so,en,auto)=>`<label>${L(so,en)}<input id="${id}" name="${id}" type="password" ${id==='current'?'':'minlength="8"'} required autocomplete="${auto}"></label>`;
+const newPw=()=>pw('pw1','Furaha cusub (ugu yaraan 8)','New password (at least 8)','new-password')+pw('pw2','Ku celi furaha cusub','Repeat new password','new-password');
+const passSettings=settings;
+settings=function(){return passSettings()+`<div class="card"><h2>${L('Beddel furaha sirta','Change password')}</h2><form id="chpw">${pw('current','Furaha hadda','Current password','current-password')}${newPw()}<button class="pri">${L('Beddel','Change')}</button></form></div>`};
+const passLogin=loginView;
+loginView=function(){
+ if(recovery)return solo(`<h1>${L('Furaha cusub','New password')}</h1>${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}<form id="resetpw">${newPw()}<button class="pri">${L('Keydi','Save')}</button></form><button data-cancelreset>${L('Ka noqo','Cancel')}</button>`);
+ passLogin();main.querySelector('.login').insertAdjacentHTML('beforeend',`<button data-forgot>${L('Ma illowday furaha?','Forgot password?')}</button>`)};
+const passRender=render;
+render=function(){if(recovery){loginView();return}passRender()};
+const say=t=>{msg=t;render();scrollTo(0,0)};
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ if('cancelreset'in b.dataset){recovery=null;say('')}
+ else if('forgot'in b.dataset){const email=document.getElementById('email').value.trim();if(!email)return say(L('Marka hore email-kaaga qor, kadib mar kale riix.','Type your email first, then press again.'));
+  const who=loginName(email);if(!who||who.endsWith(PHONE))return say(L('Haddii aad lambar ku gasho, maamulaha weydiiso furo cusub.','If you sign in with a number, ask the admin for a new password.'));
+  b.disabled=true;
+  try{const r=await authCall('recover?redirect_to='+encodeURIComponent(location.origin+location.pathname),{email});say(r.ok?L('Haddii email-kaas diiwaangashan yahay, link ayaa laguu soo diray. Eeg Spam sidoo kale.','If that email is registered, a link has been sent. Check Spam too.'):L('Lama diri karin. Wax yar sug oo isku day mar kale.','Could not send. Wait a little and try again.'))}
+  catch(x){say(L('Internet ayaa loo baahan yahay.','Internet is needed.'))}}});
+document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='chpw'&&f.id!=='resetpw')return;e.preventDefault();e.stopImmediatePropagation();
+ const v=Object.fromEntries(new FormData(f));
+ if(v.pw1!==v.pw2)return warnBox(f,L('Labada furaha cusub isma laha.','The two new passwords do not match.'));
+ e.submitter&&(e.submitter.disabled=true);const fail_=t=>{e.submitter&&(e.submitter.disabled=false);warnBox(f,t)};
+ try{let token=recovery;
+  if(f.id==='chpw'){const l=await authCall('token?grant_type=password',{email:S.email,password:v.current});if(!l.ok)return fail_(L('Furaha hadda waa khalad.','Current password is wrong.'));const j=await l.json();token=j.access_token;S.token=j.access_token;S.refresh=j.refresh_token;persist()}
+  const r=await authCall('user',{password:v.pw1},token,'PUT');
+  if(!r.ok)return fail_(L('Lama beddeli karin. Isticmaal furo ka adag oo ka duwan kii hore.','Could not change it. Use a stronger password that differs from the old one.'));
+  recovery=null;f.reset();say(L('Furaha sirta waa la beddelay.','Password changed.'))}
+ catch(x){fail_(L('Internet ayaa loo baahan yahay.','Internet is needed.'))}},true);
+// a reset link from the email opens the app with a one-time token in the address
+{const h=new URLSearchParams(location.hash.slice(1));
+ if(h.get('type')==='recovery'&&h.get('access_token')){recovery=h.get('access_token');history.replaceState(null,'',location.pathname)}
+ else if(h.get('error_description')){msg=L('Link-gu wuu dhacay ama waa la isticmaalay. Mid cusub codso.','That link has expired or was already used. Request a new one.');history.replaceState(null,'',location.pathname)}}
+// ---------- password reset by SMS code (needs an SMS provider set up in Supabase) ----------
+var otpPhone=null;
+const otpLogin=loginView;
+loginView=function(){
+ if(!otpPhone||recovery)return otpLogin();
+ solo(`<h1>${L('Furaha cusub','New password')}</h1><p>${L('Haddii lambarkaas diiwaangashan yahay, kood SMS ah ayaa loo diray','If that number is registered, a code was sent by SMS to')} <b>${esc(otpPhone)}</b></p>${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}<form id="otpform"><label>${L('Koodka SMS-ka','SMS code')}<input id="otp" name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,10}" required></label>${newPw()}<button class="pri">${L('Keydi','Save')}</button></form><button data-cancelotp>${L('Ka noqo','Cancel')}</button>`)};
+var otpToken=null;
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ if('cancelotp'in b.dataset){otpPhone=null;otpToken=null;msg='';render();return}
+ if(!('forgot'in b.dataset)||!CFG.sms)return;
+ const who=loginName(document.getElementById('email').value);if(!who||!who.endsWith(PHONE))return;
+ e.stopImmediatePropagation();b.disabled=true;const phone=showName(who);
+ try{const r=await authCall('otp',{phone,create_user:false});
+  if(r.status===429||r.status>=500)return say(L('Koodka lama diri karin. Wax yar sug ama maamulaha weydii.','Could not send the code. Wait a little or ask the admin.'));
+  otpPhone=phone;otpToken=null;msg='';render()}
+ catch(x){say(L('Internet ayaa loo baahan yahay.','Internet is needed.'))}},true);
+document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='otpform')return;e.preventDefault();e.stopImmediatePropagation();
+ const v=Object.fromEntries(new FormData(f)),btn=e.submitter,stop=t=>{btn&&(btn.disabled=false);warnBox(f,t)};
+ if(v.pw1!==v.pw2)return stop(L('Labada furaha cusub isma laha.','The two new passwords do not match.'));
+ btn&&(btn.disabled=true);
+ try{
+  // a code works once, so keep the session if only the new password is refused
+  if(!otpToken){const r=await authCall('verify',{type:'sms',phone:otpPhone,token:v.otp.trim()});if(!r.ok)return stop(L('Koodku waa khalad ama wuu dhacay.','The code is wrong or has expired.'));otpToken=(await r.json()).access_token}
+  const r=await authCall('user',{password:v.pw1},otpToken,'PUT');
+  if(!r.ok)return stop(L('Isticmaal furo ka adag oo ka duwan kii hore.','Use a stronger password that differs from the old one.'));
+  otpPhone=null;otpToken=null;say(L('Furaha waa la beddelay. Hadda gal.','Password changed. Sign in now.'))}
+ catch(x){stop(L('Internet ayaa loo baahan yahay.','Internet is needed.'))}},true);
+// don't redraw over a form the user is filling in
+function refresh(){if(document.getElementById('otpform')||document.getElementById('resetpw'))return;if(S.token&&(edit||qr||form2||document.activeElement?.id==='search'))return;if(!S.token&&document.getElementById('login'))return;if(document.activeElement?.type==='password')return;render()}
+load();go(location.hash.slice(1));sync();
+navigator.storage?.persist?.().catch(()=>{}); // ask the browser not to clear unsent records
+addEventListener('online',sync);addEventListener('offline',refresh);
+addEventListener('storage',e=>{if(e.key===KEY){load();refresh()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+setInterval(()=>{if(!document.hidden)sync()},300000);
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
