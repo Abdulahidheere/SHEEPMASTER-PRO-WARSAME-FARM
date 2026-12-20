@@ -2,8 +2,16 @@
 var S,syncing=false,offline=false,confirmOut=false,again=false;
 const CFG=window.SM_CONFIG,KEY='sm_state';
 const blank=()=>({token:null,refresh:null,uid:null,email:'',role:null,outbox:{},rejected:[],data:empty()});
-function load(){try{S={...blank(),...JSON.parse(localStorage.getItem(KEY))}}catch(e){S=blank()}data={...empty(),...S.data};S.data=data}
-function persist(){S.data=data;localStorage.setItem(KEY,JSON.stringify(S))}
+// Login lives only as long as the browser tab/app stays open (sessionStorage), so closing the
+// page signs the person out. Farm data and unsent changes stay on the device (localStorage).
+// Set sessionOnly:false in config.js to keep people signed in between visits.
+const AK='sm_auth',SESSION_ONLY=CFG.sessionOnly!==false;
+function load(){try{S={...blank(),...JSON.parse(localStorage.getItem(KEY))}}catch(e){S=blank()}
+ if(SESSION_ONLY){let a=null;try{a=JSON.parse(sessionStorage.getItem(AK))}catch(e){}S.token=a&&a.token||null;S.refresh=a&&a.refresh||null}
+ data={...empty(),...S.data};S.data=data}
+function persist(){S.data=data;
+ if(SESSION_ONLY){const{token,refresh,...rest}=S;localStorage.setItem(KEY,JSON.stringify(rest));try{sessionStorage.setItem(AK,JSON.stringify({token,refresh}))}catch(e){}}
+ else localStorage.setItem(KEY,JSON.stringify(S))}
 function commit(c,id,v,deleted){const k=c+'/'+id,old=data[c][id],prev=S.outbox[k];
  if(deleted)delete data[c][id];else data[c][id]=v;
  S.outbox[k]={collection:c,id,data:v,deleted,n:nid()};
@@ -56,7 +64,7 @@ async function signIn(form){const v=Object.fromEntries(new FormData(form)),b=for
   if(S.uid&&S.uid!==j.user.id){if(Object.keys(S.outbox).length){msg=L('Qof kale ayaa leh xog aan la dirin. Isaga ha galo marka hore.','Another user has unsynced changes here. They must sign in first.');return render()}S=blank();data=empty()}
   Object.assign(S,{token:j.access_token,refresh:j.refresh_token,uid:j.user.id,email:j.user.email});msg='';persist();render();sync()}
  catch(e){msg=L('Server-ka lama gaari karo. Hubi internetka iyo config.js.','Cannot reach the server. Check your internet and config.js.');render()}}
-function logout(){S=blank();data=empty();demo=null;edit=null;qr=null;prof=null;form2=null;pending=null;msg='';confirmOut=false;localStorage.removeItem(KEY);render()}
+function logout(){S=blank();data=empty();demo=null;edit=null;qr=null;prof=null;form2=null;pending=null;msg='';confirmOut=false;localStorage.removeItem(KEY);try{sessionStorage.removeItem(AK)}catch(e){}render()}
 // change history, written by the database itself; only admins can read it
 var history_=null;
 const baseSettings=settings;
