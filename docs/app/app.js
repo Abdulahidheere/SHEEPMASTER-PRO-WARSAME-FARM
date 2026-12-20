@@ -134,7 +134,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  else if('restore'in d){if(demo){msg=L('Marka hore ka bax tusaalaha.','Exit the example first.');render();return}b.disabled=true;
   try{for(const c of COLS)for(const[id,v]of Object.entries(pending.d[c]||{}))if(/^[\w-]+$/.test(id)&&v&&typeof v==='object')await basePut(c,id,v);pending=null;msg=L('Waa la soo celiyey.','Restored.');render()}catch(x){fail(x)}}});
 function save(filename,d){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([d]));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-document.addEventListener('submit',async e=>{e.preventDefault();if(e.target.id==='login'){signIn(e.target);return}if(e.target.id!=='form'&&e.target.id!=='login'){extraSubmit(e.target,e.submitter);return}const v=Object.fromEntries(new FormData(e.target)),c=page,id=edit==='new'?nid():edit;
+document.addEventListener('submit',async e=>{e.preventDefault();if(e.target.id==='login'){signIn(e.target);return}if(e.target.id==='signup'){signUp(e.target);return}if(e.target.id!=='form'&&e.target.id!=='login'){extraSubmit(e.target,e.submitter);return}const v=Object.fromEntries(new FormData(e.target)),c=page,id=edit==='new'?nid():edit;
  if(c==='animals'&&list(c).some(a=>a.id!==id&&a.tag.trim().toLowerCase()===v.tag.trim().toLowerCase())){msg=L('Lambarkan hore ayaa loo isticmaalay.','That tag number is already used.');
   document.querySelector('[role=alert]')?.remove();e.target.insertAdjacentHTML('beforebegin',`<div class="note" role="alert">${msg}</div>`);msg='';return}
  if(c==='breeding'&&!v.due)v.due=addDays(v.date,150);
@@ -387,7 +387,21 @@ async function sync(){
  }catch(e){offline=true}
  finally{syncing=false;refresh();if(again){again=false;sync()}}}
 function solo(html){app.className='solo';tabs.hidden=true;side.hidden=true;main.innerHTML=`<div class="login"><img src="${LOGO}" alt="Warsame-Farm">${html}</div>`}
-function loginView(){solo(`<h1>SheepMaster Pro</h1>${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}<form id="login"><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="email" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false"></label><label>${L('Furaha sirta','Password')}<input id="password" name="password" type="password" required autocomplete="current-password"></label><button class="pri">${L('Gal','Sign in')}</button></form><button data-lang>${lang==='so'?'English':'Soomaali'}</button>`)}
+var newAcct=false;
+function loginView(){const tg=`<div class="row"><button type="button" class="${newAcct?'':'pri'}" data-acct="old">${L('Haa, horay ayaan u soo galay','Yes, I signed in before')}</button><button type="button" class="${newAcct?'pri':''}" data-acct="new">${L('Maya, akoon cusub','No, new account')}</button></div>`;
+ solo(`<h1>SheepMaster Pro</h1><p class="mut">${L('Horay ma u soo gashay?','Have you signed in before?')}</p>${tg}${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}`+(newAcct?
+ `<form id="signup"><p class="mut">${L('Geli lambarkaaga ama Gmail-kaaga iyo fure cusub. Maamuluhu wuu ogaanayaa, markuu oggolaado ayaad geli doontaa.','Enter your number or Gmail and a new password. The admin is told, and you can enter once approved.')}</p><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="email" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false"></label><label>${L('Furaha sirta (ugu yaraan 8 xaraf)','Password (at least 8 characters)')}<input id="password" name="password" type="password" minlength="8" required autocomplete="new-password"></label><label>${L('Mar kale furaha','Repeat password')}<input id="password2" name="password2" type="password" minlength="8" required autocomplete="new-password"></label><button class="pri">${L('Codso gelitaan','Request access')}</button></form>`:
+ `<form id="login"><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="email" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false"></label><label>${L('Furaha sirta','Password')}<input id="password" name="password" type="password" required autocomplete="current-password"></label><button class="pri">${L('Gal','Sign in')}</button></form>`)+`<button data-lang>${lang==='so'?'English':'Soomaali'}</button>`)}
+async function signUp(form){const v=Object.fromEntries(new FormData(form)),b=form.querySelector('button'),who=loginName(v.email);
+ if(!who){msg=L('Geli email, ama lambarka oo leh koodhka dalka (tusaale 252612345678).','Enter an email, or a number with country code (e.g. 252612345678).');return render()}
+ if(String(v.password).length<8){msg=L('Furuhu waa inuu ahaadaa ugu yaraan 8 xaraf.','Password must be at least 8 characters.');return render()}
+ if(v.password!==v.password2){msg=L('Labada fure isku mid ma aha.','The two passwords do not match.');return render()}
+ b.disabled=true;
+ try{const r=await fetch(CFG.url+'/auth/v1/signup',{method:'POST',headers:{apikey:CFG.key,'Content-Type':'application/json'},body:JSON.stringify({email:who,password:v.password})});
+  if(!r.ok){const j=await r.json().catch(()=>({}));msg=/registered|exists/i.test(j.msg||j.message||'')?L('Akoonkan hore ayuu u jiray. Dooro "Haa, horay ayaan u soo galay".','This account already exists. Choose "Yes, I signed in before".'):L('Codsiga lama gudbin. Hubi lambarka iyo furaha, ama maamuluhu wuu xiray diiwaangelinta.','Request not sent. Check the number and password, or the admin has closed sign-ups.');return render()}
+  newAcct=false;msg=L('Codsigaaga waa la diray. Sug maamulaha inuu oggolaado, kadibna dooro "Haa" oo gal.','Request sent. Wait for the admin to approve, then choose "Yes" and sign in.');render()}
+ catch(e){msg=L('Server-ka lama gaari karo. Hubi internetka.','Cannot reach the server. Check your internet.');render()}}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-acct]');if(!b||S.token)return;newAcct=b.dataset.acct==='new';msg='';render()});
 function noAccess(){solo(`<div class="note">${syncing?L('Waa la soo rarayaa…','Loading…'):offline||!navigator.onLine?L('Internet ayaa loo baahan yahay marka ugu horreysa.','Internet is needed the first time.'):L('Akoonkan weli door laguma siin. La xiriir maamulaha.','This account has no role yet. Ask the admin.')}</div><button data-sync>${L('Isku day mar kale','Try again')}</button><button class="del" data-logout>${L('Ka bax','Sign out')}</button>`)}
 // people without email sign in with a phone number (with country code).
 // It is stored as <number>@phone.example.com, a reserved domain that receives no mail.
@@ -491,7 +505,7 @@ document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='otpform
   otpPhone=null;otpToken=null;say(L('Furaha waa la beddelay. Hadda gal.','Password changed. Sign in now.'))}
  catch(x){stop(L('Internet ayaa loo baahan yahay.','Internet is needed.'))}},true);
 // don't redraw over a form the user is filling in
-function refresh(){if(document.getElementById('otpform')||document.getElementById('resetpw'))return;if(S.token&&(edit||qr||form2||document.activeElement?.id==='search'))return;if(!S.token&&document.getElementById('login'))return;if(document.activeElement?.type==='password')return;render()}
+function refresh(){if(document.getElementById('otpform')||document.getElementById('resetpw'))return;if(S.token&&(edit||qr||form2||document.activeElement?.id==='search'))return;if(!S.token&&(document.getElementById('login')||document.getElementById('signup')))return;if(document.activeElement?.type==='password')return;render()}
 load();go(location.hash.slice(1));sync();
 navigator.storage?.persist?.().catch(()=>{}); // ask the browser not to clear unsent records
 addEventListener('online',sync);addEventListener('offline',refresh);

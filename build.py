@@ -64,7 +64,7 @@ rep("document.addEventListener('click',async e=>{const b=e.target.closest('butto
  if('clear'in d){S.rejected=[];persist();render();return}
  if('logout'in d){if(Object.keys(S.outbox).length&&!confirmOut){confirmOut=true;render();return}logout();return}
  if(""")
-rep("document.addEventListener('submit',async e=>{e.preventDefault();","document.addEventListener('submit',async e=>{e.preventDefault();if(e.target.id==='login'){signIn(e.target);return}")
+rep("document.addEventListener('submit',async e=>{e.preventDefault();","document.addEventListener('submit',async e=>{e.preventDefault();if(e.target.id==='login'){signIn(e.target);return}if(e.target.id==='signup'){signUp(e.target);return}")
 rep("if(mode==='loading'&&!demo)return;\n","")
 rep("async function save(filename,d){try{await dl.save({filename,data:d})}catch(x){if(x.code!=='declined'){msg=L('Faylka lama dejin karin.','Could not download the file.');render()}}}",
 "function save(filename,d){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([d]));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}")

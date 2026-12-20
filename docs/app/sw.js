@@ -1,6 +1,6 @@
 // Keeps the app files on the device so it opens without internet.
 // Change the version number every time you upload new files.
-const CACHE='sheepmaster-v11';
+const CACHE='sheepmaster-v12';
 const FILES=['./','index.html','app.js','config.js','manifest.webmanifest','logo.jpg','icon-192.png','icon-512.png'];
 const QR='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
 const SCAN='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
