@@ -383,7 +383,7 @@ async function sync(){
   for(let i=0;i<want.length;i+=50)for(const x of await pages(`select=id,data&collection=eq.photos&id=in.(${want.slice(i,i+50).map(encodeURIComponent).join(',')})&order=id`))fresh.photos[x.id]=x.data;
   if(S.uid!==uid)return;S.pv=seen;
   for(const op of Object.values(S.outbox)){if(op.deleted)delete fresh[op.collection][op.id];else fresh[op.collection][op.id]=op.data}
-  data=fresh;offline=false;persist();
+  data=fresh;offline=false;persist();if(S.role==='admin')loadReq();
  }catch(e){offline=true}
  finally{syncing=false;refresh();if(again){again=false;sync()}}}
 function solo(html){app.className='solo';tabs.hidden=true;side.hidden=true;main.innerHTML=`<div class="login"><img src="${LOGO}" alt="Warsame-Farm">${html}</div>`}
@@ -410,6 +410,24 @@ const baseSettings=settings;
 settings=function(){const names={add:L('Ku daray','Added'),edit:L('Beddelay','Changed'),delete:L('Tiray','Deleted')};
  return baseSettings()+(S.role!=='admin'?'':`<div class="card"><h2>${L('Taariikhda isbeddelka','Change history')}</h2><button data-history>${L('Soo qaad 100-kii ugu dambeeyey','Load the last 100')}</button>${history_?`<div class="scroll"><table><tr><th>${L('Goorma','When')}</th><th>${L('Yaa','Who')}</th><th>${L('Ficil','Action')}</th><th>${L('Qayb','Section')}</th><th>${L('Kahor','Before')}</th><th>${L('Kadib','After')}</th></tr>${history_.map(h=>{const t=d=>d?esc(Object.entries(d).filter(([k])=>k!=='at').map(([k,v])=>k+': '+v).join(', ')):'';return `<tr><td>${esc(new Date(h.at).toLocaleString('en-GB'))}</td><td>${esc(h.who||'?')}</td><td>${esc(names[h.action]||h.action)}</td><td>${esc(h.collection)}</td><td>${t(h.old)}</td><td>${t(h.new)}</td></tr>`}).join('')}</table></div>`:''}</div>`)};
 document.addEventListener('click',async e=>{if(!e.target.closest('[data-history]'))return;try{const r=await authed('/rest/v1/audit?select=at,who,action,collection,old,new&order=id.desc&limit=100');if(!r.ok)throw 0;history_=await r.json();msg=''}catch(x){msg=L('Internet ayaa loo baahan yahay.','Internet is needed for the history.')}render()});
+// ---------- admin: approve or deny new accounts ----------
+var reqs=null;
+function loadReq(){authed('/rest/v1/access_requests?select=user_id,email,created_at,status&order=created_at.desc').then(r=>r.ok?r.json():null).then(j=>{if(j){reqs=j;refresh()}}).catch(()=>{})}
+const REQ_ROLES=['worker','vet','finance','backup','admin'];
+const roleName=r=>({worker:L('Shaqaale (worker)','Worker'),vet:L('Dhakhtar xoolaad (vet)','Vet'),finance:L('Maaliyad (finance)','Finance'),backup:L('Kaydin (backup)','Backup'),admin:'Admin'}[r]);
+const reqStatus=s=>({pending:L('Wuu sugayaa','Waiting'),approved:L('La oggolaaday','Approved'),denied:L('La diiday','Denied')}[s]||s);
+const reqSettings=settings;
+settings=function(){
+ if(S.role!=='admin')return reqSettings();
+ const rows=(reqs||[]).map(x=>`<tr><td>${esc(x.email)}</td><td>${esc((x.created_at||'').slice(0,10))}</td><td>${reqStatus(x.status)}</td><td>${x.user_id===S.uid?'':`<select id="rl_${esc(x.user_id)}">${REQ_ROLES.map(r=>`<option value="${r}">${roleName(r)}</option>`).join('')}</select> <button class="pri" data-approve="${esc(x.user_id)}">${L('Oggolow','Approve')}</button> <button class="del" data-deny="${esc(x.user_id)}">${L('Diid','Deny')}</button>`}</td></tr>`).join('');
+ return reqSettings()+`<div class="card"><h2>${L('Codsiyada gelitaanka','Access requests')}</h2><p class="mut">${L('Akoon cusub ma arki karo xog ilaa aad door siiso. Dooro door, kadibna riix Oggolow, ama Diid.','A new account sees no data until you give it a role. Choose a role, then Approve, or Deny.')}</p>${reqs===null?`<p class="mut">${L('Waa la soo rarayaa…','Loading…')}</p>`:reqs.length?`<div class="scroll"><table><tr><th>Email / ${L('Lambar','Phone')}</th><th>${L('Taariikh','Date')}</th><th>${L('Xaalad','Status')}</th><th></th></tr>${rows}</table></div>`:`<p class="mut">${L('Codsi ma jiro.','No requests.')}</p>`}</div>`};
+const reqDash=dash;
+dash=function(){const n=(reqs||[]).filter(x=>x.status==='pending').length;
+ return (S.role==='admin'&&n?`<div class="note"><a href="#settings" style="color:inherit">${L(`${n} akoon oo cusub ayaa sugaya oggolaanshahaaga. Riix halkan.`,`${n} new account(s) waiting for your approval. Tap here.`)}</a></div>`:'')+reqDash()};
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-approve],[data-deny]');if(!b||S.role!=='admin')return;
+ const uid=b.dataset.approve||b.dataset.deny,role=b.dataset.approve?document.getElementById('rl_'+uid).value:null;b.disabled=true;
+ try{const r=await authed('/rest/v1/rpc/review_request',{method:'POST',body:JSON.stringify({uid,new_role:role})});if(!r.ok)throw 0;msg=role?L('Waa la oggolaaday.','Approved.'):L('Waa la diiday.','Denied.');loadReq();render()}
+ catch(x){msg=L('Lama dhammaystirin. Hubi internetka.','Could not finish. Check your internet.');render()}});
 // ---------- change and recover password ----------
 var recovery=null;
 const authCall=(path,body,token,method='POST')=>fetch(CFG.url+'/auth/v1/'+path,{method,signal:AbortSignal.timeout(20000),headers:{apikey:CFG.key,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});

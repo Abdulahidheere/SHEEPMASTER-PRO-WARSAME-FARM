@@ -125,3 +125,38 @@ commit;
 
 -- Waa inaad aragtaa 2 ama 3 saf (hal saf email kasta)
 select u.email, p.role from public.profiles p join auth.users u on u.id = p.user_id;
+
+-- ===== New-account approval (access requests) =====
+create table if not exists public.access_requests(
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  email text, created_at timestamptz default now(),
+  status text not null default 'pending' check (status in ('pending','approved','denied')));
+alter table public.access_requests enable row level security;
+drop policy if exists req_admin_select on public.access_requests;
+create policy req_admin_select on public.access_requests for select to authenticated using (public.my_role()='admin');
+create or replace function public.on_user_created() returns trigger language plpgsql security definer set search_path=public as $$
+begin insert into public.access_requests(user_id,email) values(new.id,new.email) on conflict do nothing; return new; end $$;
+revoke execute on function public.on_user_created() from public, anon, authenticated;
+drop trigger if exists on_user_created on auth.users;
+create trigger on_user_created after insert on auth.users for each row execute function public.on_user_created();
+insert into public.access_requests(user_id,email,status)
+ select u.id,u.email,case when exists(select 1 from public.profiles p where p.user_id=u.id) then 'approved' else 'pending' end
+ from auth.users u on conflict do nothing;
+create or replace function public.review_request(uid uuid,new_role text) returns void language plpgsql security definer set search_path=public as $$
+declare e text;
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ if new_role is null then
+  if uid=auth.uid() then raise exception 'cannot deny yourself'; end if;
+  delete from public.profiles where user_id=uid;
+  update public.access_requests set status='denied' where user_id=uid;
+ else
+  if new_role not in ('admin','worker','vet','finance','backup') then raise exception 'bad role'; end if;
+  select email into e from public.access_requests where user_id=uid;
+  insert into public.profiles(user_id,full_name,role) values(uid,split_part(coalesce(e,''),'@',1),new_role)
+   on conflict(user_id) do update set role=excluded.role;
+  update public.access_requests set status='approved' where user_id=uid;
+ end if;
+end $$;
+revoke execute on function public.review_request(uuid,text) from public, anon;
+grant execute on function public.review_request(uuid,text) to authenticated;
