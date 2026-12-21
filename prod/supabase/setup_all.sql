@@ -295,3 +295,9 @@ begin
 end $$;
 revoke execute on function public.admin_users() from public, anon;
 grant execute on function public.admin_users() to authenticated;
+
+-- A person whose request was declined can ask again; it goes to the top of the admin's list
+create or replace function public.request_again() returns void language sql security definer set search_path='' as $$
+ update public.access_requests set status='pending', created_at=now() where user_id=auth.uid() and status='denied' $$;
+revoke execute on function public.request_again() from public, anon;
+grant execute on function public.request_again() to authenticated;
