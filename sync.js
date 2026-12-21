@@ -29,6 +29,7 @@ async function sync(){
  try{
   let r=await authed('/rest/v1/profiles?select=role&user_id=eq.'+encodeURIComponent(uid));if(!r.ok)throw Error(r.status);
   const role=(await r.json())[0]?.role||null;if(S.uid!==uid)return;
+  if(role&&wantAs){const isA=role==='admin',pick=wantAs;wantAs=null;if(pick==='admin'&&!isA){logout();msg=L('Akoonkan ma aha Admin. Dooro "Shaqaale".','This account is not an Admin. Choose "Worker".');render();return}if(pick==='worker'&&isA){logout();msg=L('Akoonkan waa Admin. Dooro "Admin".','This account is an Admin. Choose "Admin".');render();return}}
   S.role=role;if(!role){data=empty();persist();return}
   for(const[k,op]of Object.entries(S.outbox)){
    r=await authed('/rest/v1/records?on_conflict=collection,id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({collection:op.collection,id:op.id,data:op.data,deleted:op.deleted})});
@@ -48,22 +49,22 @@ async function sync(){
  }catch(e){offline=true}
  finally{syncing=false;refresh();if(again){again=false;sync()}}}
 function solo(html){app.className='solo';tabs.hidden=true;side.hidden=true;main.innerHTML=`<div class="login"><img src="${LOGO}" alt="Warsame-Farm">${html}</div>`}
-var newAcct=false,okText='';
-function loginView(){const tg=`<div class="seg" role="tablist"><button type="button" role="tab" aria-selected="${!newAcct}" data-acct="old">${L('Gal','Sign in')}</button><button type="button" role="tab" aria-selected="${newAcct}" data-acct="new">${L('Akoon cusub','New account')}</button></div>`;
+var newAcct=false,okText='',mode='worker',wantAs=null;
+function loginView(){const tg=`<div class="seg three" role="tablist"><button type="button" role="tab" aria-selected="${mode==='admin'}" data-acct="admin">Admin</button><button type="button" role="tab" aria-selected="${mode==='worker'}" data-acct="worker">${L('Shaqaale','Worker')}</button><button type="button" role="tab" aria-selected="${mode==='new'}" data-acct="new">${L('Cusub','New')}</button></div>`;
  const note=msg?`<div class="note${msg===okText?' ok':''}" role="alert">${esc(msg)}</div>`:'';
- solo(`<h1>SheepMaster Pro</h1><p class="sub">Warsame-Farm · ${newAcct?L('Codso gelitaan','Request access'):L('Gelitaanka shaqaalaha','Staff sign-in')}</p>${tg}${note}`+(newAcct?
+ solo(`<h1>SheepMaster Pro</h1><p class="sub">Warsame-Farm · ${newAcct?L('Codso gelitaan','Request access'):mode==='admin'?L('Gelitaanka maamulaha (Admin)','Admin sign-in'):L('Gelitaanka shaqaalaha','Staff sign-in')}</p>${tg}${note}`+(newAcct?
  `<form id="signup"><p class="mut">${L('Geli lambarkaaga ama Gmail-kaaga iyo fure cusub. Maamuluhu wuu helayaa codsigaaga, markuu oggolaadona waad geli kartaa.','Enter your number or Gmail and choose a password. The admin receives your request, and you can sign in once it is approved.')}</p><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="email" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="252612345678"></label><label>${L('Furaha sirta (ugu yaraan 8 xaraf)','Password (at least 8 characters)')}<input id="password" name="password" type="password" minlength="8" required autocomplete="new-password"></label><label>${L('Ku celi furaha sirta','Repeat password')}<input id="password2" name="password2" type="password" minlength="8" required autocomplete="new-password"></label><button class="pri">${L('Dir codsiga','Send request')}</button></form>`:
- `<form id="login"><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="email" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false"></label><label>${L('Furaha sirta','Password')}<input id="password" name="password" type="password" required autocomplete="current-password"></label><button class="pri">${L('Gal','Sign in')}</button></form><p class="mut hint">${L('Haddii aad cusub tahay, dooro "Akoon cusub".','New here? Choose "New account".')}</p>`)+`<button data-lang class="lg">${lang==='so'?'English':'Soomaali'}</button>`)}
+ `<form id="login"><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="email" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false"></label><label>${L('Furaha sirta','Password')}<input id="password" name="password" type="password" required autocomplete="current-password"></label><button class="pri">${L('Gal','Sign in')}</button></form><p class="mut hint">${L('Haddii aad cusub tahay, dooro "Cusub".','New here? Choose "New".')}</p>`)+`<button data-lang class="lg">${lang==='so'?'English':'Soomaali'}</button>`)}
 async function signUp(form){const v=Object.fromEntries(new FormData(form)),b=form.querySelector('button'),who=loginName(v.email);
  if(!who){msg=L('Geli email, ama lambarka oo leh koodhka dalka (tusaale 252612345678).','Enter an email, or a number with country code (e.g. 252612345678).');return render()}
  if(String(v.password).length<8){msg=L('Furuhu waa inuu ahaadaa ugu yaraan 8 xaraf.','Password must be at least 8 characters.');return render()}
  if(v.password!==v.password2){msg=L('Labada fure isku mid ma aha.','The two passwords do not match.');return render()}
  b.disabled=true;
  try{const r=await fetch(CFG.url+'/auth/v1/signup',{method:'POST',headers:{apikey:CFG.key,'Content-Type':'application/json'},body:JSON.stringify({email:who,password:v.password})});
-  if(!r.ok){const j=await r.json().catch(()=>({}));msg=/registered|exists/i.test(j.msg||j.message||'')?L('Akoonkan hore ayuu u jiray. Riix "Gal".','This account already exists. Choose "Sign in".'):L('Codsiga lama gudbin. Hubi lambarka iyo furaha, ama maamuluhu wuu xiray diiwaangelinta.','Request not sent. Check the number and password, or the admin has closed sign-ups.');return render()}
+  if(!r.ok){const j=await r.json().catch(()=>({}));msg=/registered|exists/i.test(j.msg||j.message||'')?L('Akoonkan hore ayuu u jiray. Dooro "Admin" ama "Shaqaale" oo gal.','This account already exists. Choose "Admin" or "Worker" and sign in.'):L('Codsiga lama gudbin. Hubi lambarka iyo furaha, ama maamuluhu wuu xiray diiwaangelinta.','Request not sent. Check the number and password, or the admin has closed sign-ups.');return render()}
   newAcct=false;msg=okText=L('Codsigaaga waa la diray. Marka maamuluhu oggolaado, halkan ka gal.','Request sent. Once the admin approves it, sign in here.');render()}
  catch(e){msg=L('Server-ka lama gaari karo. Hubi internetka.','Cannot reach the server. Check your internet.');render()}}
-document.addEventListener('click',e=>{const b=e.target.closest('[data-acct]');if(!b||S.token)return;newAcct=b.dataset.acct==='new';if(msg!==okText)msg='';render()});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-acct]');if(!b||S.token)return;mode=b.dataset.acct;newAcct=mode==='new';if(msg!==okText)msg='';render()});
 function noAccess(){solo(`<div class="note">${syncing?L('Waa la soo rarayaa…','Loading…'):offline||!navigator.onLine?L('Internet ayaa loo baahan yahay marka ugu horreysa.','Internet is needed the first time.'):L('Akoonkan weli door laguma siin. La xiriir maamulaha.','This account has no role yet. Ask the admin.')}</div><button data-sync>${L('Isku day mar kale','Try again')}</button><button class="del" data-logout>${L('Ka bax','Sign out')}</button>`)}
 // people without email sign in with a phone number (with country code).
 // It is stored as <number>@phone.example.com, a reserved domain that receives no mail.
@@ -77,7 +78,7 @@ async function signIn(form){const v=Object.fromEntries(new FormData(form)),b=for
   if(!r.ok){msg=L('Email/lambar ama furaha sirta waa khalad.','Wrong email, number or password.');return render()}
   const j=await r.json();
   if(S.uid&&S.uid!==j.user.id){if(Object.keys(S.outbox).length){msg=L('Qof kale ayaa leh xog aan la dirin. Isaga ha galo marka hore.','Another user has unsynced changes here. They must sign in first.');return render()}S=blank();data=empty()}
-  Object.assign(S,{token:j.access_token,refresh:j.refresh_token,uid:j.user.id,email:j.user.email});msg='';persist();render();sync()}
+  wantAs=mode;Object.assign(S,{token:j.access_token,refresh:j.refresh_token,uid:j.user.id,email:j.user.email});msg='';persist();render();sync()}
  catch(e){msg=L('Server-ka lama gaari karo. Hubi internetka iyo config.js.','Cannot reach the server. Check your internet and config.js.');render()}}
 function logout(){S=blank();data=empty();demo=null;edit=null;qr=null;prof=null;form2=null;pending=null;msg='';confirmOut=false;localStorage.removeItem(KEY);try{sessionStorage.removeItem(AK)}catch(e){}render()}
 // change history, written by the database itself; only admins can read it
