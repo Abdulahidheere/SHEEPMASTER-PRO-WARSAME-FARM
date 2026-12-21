@@ -384,7 +384,7 @@ async function sync(){
   for(let i=0;i<want.length;i+=50)for(const x of await pages(`select=id,data&collection=eq.photos&id=in.(${want.slice(i,i+50).map(encodeURIComponent).join(',')})&order=id`))fresh.photos[x.id]=x.data;
   if(S.uid!==uid)return;S.pv=seen;
   for(const op of Object.values(S.outbox)){if(op.deleted)delete fresh[op.collection][op.id];else fresh[op.collection][op.id]=op.data}
-  data=fresh;offline=false;persist();if(S.role==='admin'){loadReq();loadUsers()}touchSeen();
+  data=fresh;offline=false;persist();if(S.role==='admin'){loadReq();loadUsers();loadGone()}loadTasks();touchSeen();
  }catch(e){offline=true}
  finally{syncing=false;refresh();if(again){again=false;sync()}}}
 function solo(html){app.className='solo';tabs.hidden=true;side.hidden=true;main.innerHTML=`<div class="login"><img src="${LOGO}" alt="Warsame-Farm">${html}</div>`}
@@ -472,6 +472,31 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-save
  try{const r=await authed('/rest/v1/rpc/set_user_access',{method:'POST',body:JSON.stringify({uid,new_role:role,new_extra:extra})});if(!r.ok)throw 0;msg=L('Waa la keydiyey.','Saved.');await new Promise(res=>{loadUsers();setTimeout(res,300)});render()}
  catch(x){msg=L('Lama keydin. Hubi internetka.','Could not save. Check your internet.');render()}});
 setInterval(()=>{if(S.role==='admin'&&S.token&&!document.hidden){loadUsers();loadReq()}},60000);
+// ---------- tasks the admin gives to people, and deleted records the admin can restore ----------
+var tasks=null,gone=null,taskMsg='';
+function loadTasks(){if(!S.token||!S.role)return;authed('/rest/v1/tasks?select=id,title,notes,due,assigned_to,status,done_at,created_at&order=status.desc,created_at.desc&limit=100').then(r=>r.ok?r.json():null).then(j=>{if(j){tasks=j;refresh()}}).catch(()=>{})}
+function loadGone(){if(S.role!=='admin')return;Promise.all([authed('/rest/v1/records?select=collection,id,data,updated_at&deleted=eq.true&order=updated_at.desc&limit=30').then(r=>r.ok?r.json():null),authed('/rest/v1/audit?select=at,who,collection,record_id,old&action=eq.delete&order=id.desc&limit=150').then(r=>r.ok?r.json():[])]).then(([recs,aud])=>{if(!recs)return;gone=recs.map(x=>{const a=(aud||[]).find(y=>y.collection===x.collection&&y.record_id===x.id);const d=x.data&&Object.keys(x.data).length?x.data:(a&&a.old)||{};return{collection:x.collection,id:x.id,data:d,at:a?a.at:x.updated_at,who:a?a.who:null}});refresh()}).catch(()=>{})}
+const brief=d=>Object.entries(d||{}).filter(([k,v])=>(typeof v==='string'||typeof v==='number')&&v!==''&&!/^(at|photo|id)$/.test(k)).slice(0,4).map(([k,v])=>esc(String(v).slice(0,40))).join(' · ')||'—';
+const fmtDT=t=>t?new Date(t).toLocaleDateString()+' '+new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';
+const nameOfUid=id=>{const u=(users||[]).find(x=>x.user_id===id);return u?who(u):L('qof','person')};
+const tasksDash=dash;
+dash=function(){let out=tasksDash();if(!S.role)return out;const isA=S.role==='admin',all=tasks||[],open=all.filter(t=>t.status==='open'),today=new Date().toISOString().slice(0,10);
+ const row=t=>`<tr><td><b>${esc(t.title)}</b>${t.notes?`<br><span class="mut">${esc(t.notes)}</span>`:''}</td>${isA?`<td>${nameOfUid(t.assigned_to)}</td>`:''}<td>${t.due?esc(t.due):'—'}${t.status==='open'&&t.due&&t.due<today?` <b style="color:var(--bad)">${L('dib u dhacay','overdue')}</b>`:''}</td><td>${t.status==='done'?`✔ ${L('La dhammeeyey','Done')}<br><span class="mut">${fmtDT(t.done_at)}</span>`:L('Furan','Open')}</td><td>${t.status==='open'?`<button class="pri" data-taskdone="${esc(t.id)}">${L('Waan dhammeeyay','Mark done')}</button>`:isA?`<button data-taskopen="${esc(t.id)}">${L('Dib u fur','Reopen')}</button>`:''}${isA?` <button class="del" data-taskdel="${esc(t.id)}">${L('Tirtir','Delete')}</button>`:''}</td></tr>`;
+ const people=(users||[]).filter(u=>u.role),form=isA?`<form id="taskform" class="row" style="align-items:flex-end"><label>${L('Shaqada','Task')}<input name="title" required maxlength="200"></label><label>${L('Qofka','Person')}<select name="who" required>${people.map(u=>`<option value="${esc(u.user_id)}">${who(u)} (${roleName(u.role)})</option>`).join('')}</select></label><label>${L('Taariikhda dhamaadka','Due date')}<input name="due" type="date"></label><label style="flex:1 1 220px">${L('Faahfaahin (ikhtiyaar)','Details (optional)')}<input name="notes" maxlength="1000"></label><button class="pri">${L('+ U dir shaqo','+ Assign task')}</button></form>${people.length?'':`<p class="mut">${L('Weli qof door leh ma jiro.','No person with a role yet.')}</p>`}`:'';
+ out+=`<div class="card"><h2>${isA?L('Shaqooyinka dadka','Tasks for people'):L('Shaqooyinkayga','My tasks')}${open.length?` <span class="mut">(${open.length} ${L('furan','open')})</span>`:''}</h2>${taskMsg?`<div class="note">${esc(taskMsg)}</div>`:''}${form}${tasks===null?`<p class="mut">${L('Waa la soo rarayaa…','Loading…')}</p>`:all.length?`<div class="scroll"><table><tr><th>${L('Shaqo','Task')}</th>${isA?`<th>${L('Qofka','Person')}</th>`:''}<th>${L('Dhamaad','Due')}</th><th>${L('Xaalad','Status')}</th><th></th></tr>${all.map(row).join('')}</table></div>`:`<p class="mut">${L('Shaqo ma jirto.','No tasks.')}</p>`}</div>`;
+ if(isA&&gone&&gone.length)out+=`<div class="card"><h2>${L('Wixii la tirtiray (la soo celin karo)','Deleted items (can be restored)')}</h2><p class="mut">${L('Kaliya adiga ayaa arki kara. Hubi haddii ay muhiim yihiin, kadibna soo celi.','Only you can see this. Check if they matter, then restore.')}</p><div class="scroll"><table><tr><th>${L('Waxa','Item')}</th><th>${L('Qaybta','Section')}</th><th>${L('Yaa tirtiray','Deleted by')}</th><th>${L('Goorma','When')}</th><th></th></tr>${gone.map((g,i)=>`<tr><td>${brief(g.data)}</td><td>${esc(g.collection)}</td><td>${esc(g.who||'?')}</td><td>${fmtDT(g.at)}</td><td><button class="pri" data-restore="${i}">${L('Soo celi','Restore')}</button></td></tr>`).join('')}</table></div></div>`;
+ return out};
+document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='taskform')return;e.preventDefault();e.stopImmediatePropagation();
+ const v=Object.fromEntries(new FormData(f)),btn=e.submitter;btn&&(btn.disabled=true);
+ try{const r=await authed('/rest/v1/rpc/create_task',{method:'POST',body:JSON.stringify({p_title:v.title,p_notes:v.notes||null,p_due:v.due||null,p_assignee:v.who})});if(!r.ok)throw 0;taskMsg=L('Shaqada waa la diray.','Task assigned.');f.reset();loadTasks();render()}
+ catch(x){taskMsg=L('Lama diri karin. Hubi internetka.','Could not assign. Check your internet.');render()}},true);
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-taskdone],[data-taskopen],[data-taskdel],[data-restore]');if(!b)return;const d=b.dataset;b.disabled=true;
+ try{
+  if(d.taskdone||d.taskopen){const r=await authed('/rest/v1/rpc/set_task_done',{method:'POST',body:JSON.stringify({tid:d.taskdone||d.taskopen,is_done:!!d.taskdone})});if(!r.ok)throw 0;taskMsg=d.taskdone?L('Mahadsanid, waa la dhammeeyey.','Thank you, marked done.'):'';loadTasks()}
+  else if(d.taskdel){const r=await authed('/rest/v1/rpc/delete_task',{method:'POST',body:JSON.stringify({tid:d.taskdel})});if(!r.ok)throw 0;taskMsg='';loadTasks()}
+  else if(d.restore!==undefined&&S.role==='admin'){const g=gone[+d.restore];const r=await authed('/rest/v1/records?on_conflict=collection,id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({collection:g.collection,id:g.id,data:g.data,deleted:false})});if(!r.ok)throw 0;taskMsg=L('Waa la soo celiyey.','Restored.');gone=gone.filter((_,i)=>i!==+d.restore);sync()}
+  render()}catch(x){taskMsg=L('Lama dhammaystirin. Hubi internetka.','Could not finish. Check your internet.');render()}});
+setInterval(()=>{if(S.token&&S.role&&!document.hidden){loadTasks();if(S.role==='admin')loadGone()}},60000);
 // ---------- sign out after 15 minutes without use ----------
 const IDLE_MS=(+CFG.idleMinutes||15)*60000;var lastAct=Date.now();
 ['pointerdown','keydown','scroll','touchstart','mousemove'].forEach(ev=>addEventListener(ev,()=>{lastAct=Date.now()},{passive:true,capture:true}));
@@ -542,7 +567,7 @@ document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='otpform
   otpPhone=null;otpToken=null;say(L('Furaha waa la beddelay. Hadda gal.','Password changed. Sign in now.'))}
  catch(x){stop(L('Internet ayaa loo baahan yahay.','Internet is needed.'))}},true);
 // don't redraw over a form the user is filling in
-function refresh(){if(document.getElementById('otpform')||document.getElementById('resetpw'))return;if(S.token&&(edit||qr||form2||document.activeElement?.id==='search'))return;if(!S.token&&(document.getElementById('login')||document.getElementById('signup')))return;if(document.activeElement?.type==='password')return;render()}
+function refresh(){if(document.getElementById('otpform')||document.getElementById('resetpw'))return;if(S.token&&(edit||qr||form2||document.activeElement?.id==='search'||document.activeElement?.closest?.('#taskform')))return;if(!S.token&&(document.getElementById('login')||document.getElementById('signup')))return;if(document.activeElement?.type==='password')return;render()}
 load();go(location.hash.slice(1));sync();
 navigator.storage?.persist?.().catch(()=>{}); // ask the browser not to clear unsent records
 addEventListener('online',sync);addEventListener('offline',refresh);

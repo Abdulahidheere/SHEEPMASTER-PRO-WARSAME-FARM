@@ -211,3 +211,43 @@ begin
 end $$;
 revoke execute on function public.set_user_access(uuid,text,text[]) from public, anon;
 grant execute on function public.set_user_access(uuid,text,text[]) to authenticated;
+
+-- ===== Tasks the admin assigns to people =====
+create table if not exists public.tasks(
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (length(title) between 1 and 200),
+  notes text check (notes is null or length(notes)<=1000),
+  due date,
+  assigned_to uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  status text not null default 'open' check (status in ('open','done')),
+  done_at timestamptz);
+alter table public.tasks enable row level security;
+drop policy if exists tasks_read on public.tasks;
+create policy tasks_read on public.tasks for select to authenticated using ((select public.my_role())='admin' or assigned_to=(select auth.uid()));
+create or replace function public.create_task(p_title text,p_notes text,p_due date,p_assignee uuid) returns void
+language plpgsql security definer set search_path='' as $$
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ if not exists(select 1 from public.profiles where user_id=p_assignee) then raise exception 'person has no role'; end if;
+ insert into public.tasks(title,notes,due,assigned_to) values(trim(p_title),nullif(trim(coalesce(p_notes,'')),''),p_due,p_assignee);
+end $$;
+create or replace function public.set_task_done(tid uuid,is_done boolean) returns void
+language plpgsql security definer set search_path='' as $$
+begin
+ update public.tasks set status=case when is_done then 'done' else 'open' end, done_at=case when is_done then now() end
+  where id=tid and (assigned_to=auth.uid() or public.my_role()='admin');
+end $$;
+create or replace function public.delete_task(tid uuid) returns void
+language plpgsql security definer set search_path='' as $$
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ delete from public.tasks where id=tid;
+end $$;
+revoke execute on function public.create_task(text,text,date,uuid) from public, anon;
+revoke execute on function public.set_task_done(uuid,boolean) from public, anon;
+revoke execute on function public.delete_task(uuid) from public, anon;
+grant execute on function public.create_task(text,text,date,uuid) to authenticated;
+grant execute on function public.set_task_done(uuid,boolean) to authenticated;
+grant execute on function public.delete_task(uuid) to authenticated;
+revoke all on public.tasks from anon;
