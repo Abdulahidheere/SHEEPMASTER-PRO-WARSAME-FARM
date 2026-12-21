@@ -393,7 +393,7 @@ async function sync(){
   data=fresh;offline=false;persist();if(S.role==='admin'){loadReq();loadUsers();loadGone()}loadTasks();touchSeen();
  }catch(e){offline=true}
  finally{syncing=false;refresh();if(again){again=false;sync()}}}
-function solo(html){app.className='solo';tabs.hidden=true;side.hidden=true;main.innerHTML=`<div class="login"><img src="${LOGO}" alt="Warsame-Farm">${html}</div>`}
+function solo(html){app.className='solo';tabs.hidden=true;side.hidden=true;main.innerHTML=`<div class="login"><img src="${LOGO}" alt="Warsame-Farm">${html}</div>`;decorate(true)}
 var newAcct=false,okText='',mode='worker',wantAs=null;
 function loginView(){const tg=`<div class="seg three" role="tablist"><button type="button" role="tab" aria-selected="${mode==='admin'}" data-acct="admin">Admin</button><button type="button" role="tab" aria-selected="${mode==='worker'}" data-acct="worker">${L('Shaqaale','Worker')}</button><button type="button" role="tab" aria-selected="${mode==='new'}" data-acct="new">${L('Cusub','New')}</button></div>`;
  const note=msg?`<div class="note${msg===okText?' ok':''}" role="alert">${esc(msg)}</div>`:'';
@@ -520,6 +520,18 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-task
   else if(d.restore!==undefined&&S.role==='admin'){const g=gone[+d.restore];const r=await authed('/rest/v1/records?on_conflict=collection,id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({collection:g.collection,id:g.id,data:g.data,deleted:false})});if(!r.ok)throw 0;taskMsg=L('Waa la soo celiyey.','Restored.');gone=gone.filter((_,i)=>i!==+d.restore);sync()}
   render()}catch(x){taskMsg=L('Lama dhammaystirin. Hubi internetka.','Could not finish. Check your internet.');render()}});
 setInterval(()=>{if(S.token&&S.role&&!document.hidden){loadTasks();if(S.role==='admin')loadGone()}},60000);
+// ---------- day/night + language switch, and contact footer ----------
+try{const t=localStorage.getItem('sm_theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}
+const isDark=()=>(document.documentElement.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))==='dark';
+const ICON={moon:'<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',sun:'<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',pin:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',phone:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',chat:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.5 7.2L3 21l1.8-6.1A8 8 0 1 1 21 12z"/></svg>'};
+const toolsHTML=()=>`<div class="tools"><button type="button" class="ib" data-daynight aria-label="${L('Habeen / Maalin','Night / Day')}">${isDark()?ICON.sun:ICON.moon}</button><div class="seg2" role="group" aria-label="Language"><button type="button" data-setlang="so" aria-pressed="${lang==='so'}">SO</button><button type="button" data-setlang="en" aria-pressed="${lang!=='so'}">EN</button></div></div>`;
+const footHTML=()=>`<footer class="contact"><div class="crow"><span>${ICON.pin} Mogadishu</span><a href="tel:+252613777988">${ICON.phone} +252 61 3777988</a></div><a href="https://wa.me/252613777988" target="_blank" rel="noopener">${ICON.chat} ${L('Walaal, maxaan ku caawiyaa?','Brother, how can I help?')}</a></footer>`;
+function decorate(solo){try{const host=solo?main.querySelector('.login'):main;if(!host)return;
+  if(solo){host.insertAdjacentHTML('afterbegin',toolsHTML());host.insertAdjacentHTML('beforeend',footHTML())}
+  else{const row=main.querySelector('header .row');if(row)row.insertAdjacentHTML('afterbegin',toolsHTML());main.insertAdjacentHTML('beforeend',footHTML())}}catch(e){}}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-daynight],[data-setlang]');if(!t)return;
+ if(t.dataset.daynight!==undefined){const n=isDark()?'light':'dark';document.documentElement.dataset.theme=n;try{localStorage.setItem('sm_theme',n)}catch(x){}render();return}
+ if(t.dataset.setlang&&t.dataset.setlang!==lang){lang=t.dataset.setlang;try{localStorage.setItem('sm_lang',lang)}catch(x){}render()}});
 // ---------- sign out after 15 minutes without use ----------
 const IDLE_MS=(+CFG.idleMinutes||15)*60000;var lastAct=Date.now();
 ['pointerdown','keydown','scroll','touchstart','mousemove'].forEach(ev=>addEventListener(ev,()=>{lastAct=Date.now()},{passive:true,capture:true}));
@@ -539,7 +551,7 @@ loginView=function(){
  if(recovery)return solo(`<h1>${L('Furaha cusub','New password')}</h1>${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}<form id="resetpw">${newPw()}<button class="pri">${L('Keydi','Save')}</button></form><button data-cancelreset>${L('Ka noqo','Cancel')}</button>`);
  passLogin();main.querySelector('.login').insertAdjacentHTML('beforeend',`<button data-forgot>${L('Ma illowday furaha?','Forgot password?')}</button>`)};
 const passRender=render;
-render=function(){if(recovery){loginView();return}passRender();if(S.token&&S.role){const lo=`<button class="del" data-logout>${confirmOut?L('Xog lama dirin! Riix mar kale','Unsent data! Tap again'):L('Ka bax','Sign out')}</button>`;
+render=function(){if(recovery){loginView();return}passRender();if(S.token&&S.role){decorate(false);const lo=`<button class="del" data-logout>${confirmOut?L('Xog lama dirin! Riix mar kale','Unsent data! Tap again'):L('Ka bax','Sign out')}</button>`;
   if(!side.hidden&&!side.querySelector('[data-logout]'))side.insertAdjacentHTML('beforeend',`<div class="sideout">${lo}</div>`);
   const more=main.querySelector('.card .row [data-go]');if(more&&!main.querySelector('.card .row [data-logout]'))more.parentElement.insertAdjacentHTML('beforeend',lo)}};
 const say=t=>{msg=t;render();scrollTo(0,0)};
