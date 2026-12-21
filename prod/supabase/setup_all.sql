@@ -301,3 +301,15 @@ create or replace function public.request_again() returns void language sql secu
  update public.access_requests set status='pending', created_at=now() where user_id=auth.uid() and status='denied' $$;
 revoke execute on function public.request_again() from public, anon;
 grant execute on function public.request_again() to authenticated;
+
+-- Admin can delete an account (never themselves, never the owner)
+create or replace function public.delete_user(uid uuid) returns void
+language plpgsql security definer set search_path='' as $$
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ if uid=auth.uid() then raise exception 'cannot delete yourself'; end if;
+ if exists(select 1 from public.profiles where user_id=uid and is_owner) then raise exception 'the owner is protected'; end if;
+ delete from auth.users where id=uid;
+end $$;
+revoke execute on function public.delete_user(uuid) from public, anon;
+grant execute on function public.delete_user(uuid) to authenticated;
