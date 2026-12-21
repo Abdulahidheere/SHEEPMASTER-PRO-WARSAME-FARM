@@ -160,3 +160,9 @@ begin
 end $$;
 revoke execute on function public.review_request(uuid,text) from public, anon;
 grant execute on function public.review_request(uuid,text) to authenticated;
+
+-- A person can read only the status of their own access request
+create or replace function public.my_request_status() returns text language sql security definer set search_path=public stable as $$
+ select status from public.access_requests where user_id=auth.uid() $$;
+revoke execute on function public.my_request_status() from public, anon;
+grant execute on function public.my_request_status() to authenticated;

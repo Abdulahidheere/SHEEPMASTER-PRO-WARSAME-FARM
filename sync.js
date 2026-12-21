@@ -65,7 +65,13 @@ async function signUp(form){const v=Object.fromEntries(new FormData(form)),b=for
   newAcct=false;msg=okText=L('Codsigaaga waa la diray. Marka maamuluhu oggolaado, halkan ka gal.','Request sent. Once the admin approves it, sign in here.');render()}
  catch(e){msg=L('Server-ka lama gaari karo. Hubi internetka.','Cannot reach the server. Check your internet.');render()}}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-acct]');if(!b||S.token)return;mode=b.dataset.acct;newAcct=mode==='new';if(msg!==okText)msg='';render()});
-function noAccess(){solo(`<div class="note">${syncing?L('Waa la soo rarayaa…','Loading…'):offline||!navigator.onLine?L('Internet ayaa loo baahan yahay marka ugu horreysa.','Internet is needed the first time.'):L('Akoonkan weli door laguma siin. La xiriir maamulaha.','This account has no role yet. Ask the admin.')}</div><button data-sync>${L('Isku day mar kale','Try again')}</button><button class="del" data-logout>${L('Ka bax','Sign out')}</button>`)}
+var reqState=null,waitTimer=null;
+function checkWait(){if(!S.token||S.role||!navigator.onLine)return;authed('/rest/v1/rpc/my_request_status',{method:'POST',body:'{}'}).then(r=>r.ok?r.json():null).then(v=>{const ch=v&&v!==reqState;if(v)reqState=v;if(S.token&&!S.role){if(v==='approved')sync();else if(ch)render()}}).catch(()=>{})}
+function noAccess(){
+ if(!waitTimer)waitTimer=setInterval(()=>{if(S.token&&!S.role&&!syncing)checkWait()},8000);
+ if(reqState===null&&!syncing)checkWait();
+ const denied=reqState==='denied';
+ solo(`<div class="wait">${denied?'<div class="big">✕</div>':'<div class="spin" aria-hidden="true"></div>'}<h1>${denied?L('Codsigaaga waa la diiday','Your request was declined'):L('Sug oggolaanshaha','Waiting for approval')}</h1><p>${denied?L('Maamuluhu ma oggolaan gelitaankan. La xiriir isaga haddii ay khalad tahay.','The admin did not approve this access. Contact them if this is a mistake.'):L('Codsigaaga waa la helay. Sug inta maamuluhu ka oggolaanayo. Bogga isla markiiba wuu furmayaa marka la oggolaado.','Your request was received. Please wait while the admin approves it. This page opens by itself once approved.')}</p><p class="mut">${esc(showName(S.email||''))}</p>${denied?'':`<p><b>${L('Mahadsanid.','Thank you.')}</b></p>`}${offline||!navigator.onLine?`<div class="note">${L('Internet ayaa loo baahan yahay.','Internet is needed.')}</div>`:''}<button data-sync>${L('Hubi hadda','Check now')}</button><button class="del" data-logout>${L('Ka bax','Sign out')}</button></div>`)}
 // people without email sign in with a phone number (with country code).
 // It is stored as <number>@phone.example.com, a reserved domain that receives no mail.
 const PHONE='@phone.example.com';
@@ -80,7 +86,7 @@ async function signIn(form){const v=Object.fromEntries(new FormData(form)),b=for
   if(S.uid&&S.uid!==j.user.id){if(Object.keys(S.outbox).length){msg=L('Qof kale ayaa leh xog aan la dirin. Isaga ha galo marka hore.','Another user has unsynced changes here. They must sign in first.');return render()}S=blank();data=empty()}
   wantAs=mode;Object.assign(S,{token:j.access_token,refresh:j.refresh_token,uid:j.user.id,email:j.user.email});msg='';persist();render();sync()}
  catch(e){msg=L('Server-ka lama gaari karo. Hubi internetka iyo config.js.','Cannot reach the server. Check your internet and config.js.');render()}}
-function logout(){S=blank();data=empty();demo=null;edit=null;qr=null;prof=null;form2=null;pending=null;msg='';confirmOut=false;localStorage.removeItem(KEY);try{sessionStorage.removeItem(AK)}catch(e){}render()}
+function logout(){reqState=null;S=blank();data=empty();demo=null;edit=null;qr=null;prof=null;form2=null;pending=null;msg='';confirmOut=false;localStorage.removeItem(KEY);try{sessionStorage.removeItem(AK)}catch(e){}render()}
 // change history, written by the database itself; only admins can read it
 var history_=null;
 const baseSettings=settings;
