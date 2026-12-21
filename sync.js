@@ -6,12 +6,18 @@ const blank=()=>({token:null,refresh:null,uid:null,email:'',role:null,extra:[],o
 // page signs the person out. Farm data and unsent changes stay on the device (localStorage).
 // Set sessionOnly:false in config.js to keep people signed in between visits.
 const AK='sm_auth',SESSION_ONLY=CFG.sessionOnly!==false;
-function load(){try{S={...blank(),...JSON.parse(localStorage.getItem(KEY))}}catch(e){S=blank()}
- if(SESSION_ONLY){let a=null;try{a=JSON.parse(sessionStorage.getItem(AK))}catch(e){}S.token=a&&a.token||null;S.refresh=a&&a.refresh||null}
+// Each tab keeps its OWN sign-in (who, role, token); the farm data cache is kept per person, so an admin
+// tab and a worker tab in the same browser never mix.
+const AS=SESSION_ONLY?sessionStorage:localStorage,CK=u=>KEY+':'+u;
+function readCache(uid){if(!uid)return{};try{const c=JSON.parse(localStorage.getItem(CK(uid)));if(c)return c}catch(e){}
+ try{const o=JSON.parse(localStorage.getItem(KEY));if(o&&o.uid===uid)return o}catch(e){}return{}}
+function load(){let a=null;try{a=JSON.parse(AS.getItem(AK))}catch(e){}
+ a=a||{};const c=readCache(a.uid);
+ S={...blank(),outbox:c.outbox||{},rejected:c.rejected||[],data:c.data||empty(),pv:c.pv,uid:a.uid||null,email:a.email||'',role:a.role||null,extra:a.extra||[],token:a.token||null,refresh:a.refresh||null};
  data={...empty(),...S.data};S.data=data}
 function persist(){S.data=data;
- if(SESSION_ONLY){const{token,refresh,...rest}=S;localStorage.setItem(KEY,JSON.stringify(rest));try{sessionStorage.setItem(AK,JSON.stringify({token,refresh}))}catch(e){}}
- else localStorage.setItem(KEY,JSON.stringify(S))}
+ try{AS.setItem(AK,JSON.stringify({token:S.token,refresh:S.refresh,uid:S.uid,email:S.email,role:S.role,extra:S.extra}))}catch(e){}
+ if(S.uid){const{token,refresh,...rest}=S;localStorage.setItem(CK(S.uid),JSON.stringify(rest))}}
 function commit(c,id,v,deleted){const k=c+'/'+id,old=data[c][id],prev=S.outbox[k];
  if(deleted)delete data[c][id];else data[c][id]=v;
  S.outbox[k]={collection:c,id,data:v,deleted,n:nid()};
@@ -92,10 +98,10 @@ async function signIn(form){const v=Object.fromEntries(new FormData(form)),b=for
    return render()}
   {const all=lockGet();delete all[String(who).toLowerCase()];lockSet(all)}
   const j=await r.json();
-  if(S.uid&&S.uid!==j.user.id){if(Object.keys(S.outbox).length){msg=L('Qof kale ayaa leh xog aan la dirin. Isaga ha galo marka hore.','Another user has unsynced changes here. They must sign in first.');return render()}S=blank();data=empty()}
+  {const c=readCache(j.user.id);S=blank();S.outbox=c.outbox||{};S.rejected=c.rejected||[];S.pv=c.pv;data={...empty(),...(c.data||{})};S.data=data;S.role=c.role||null;S.extra=c.extra||[]}
   wantAs=mode;Object.assign(S,{token:j.access_token,refresh:j.refresh_token,uid:j.user.id,email:j.user.email});msg='';persist();render();sync()}
  catch(e){msg=L('Server-ka lama gaari karo. Hubi internetka iyo config.js.','Cannot reach the server. Check your internet and config.js.');render()}}
-function logout(){reqState=null;S=blank();data=empty();demo=null;edit=null;qr=null;prof=null;form2=null;pending=null;msg='';confirmOut=false;localStorage.removeItem(KEY);try{sessionStorage.removeItem(AK)}catch(e){}render()}
+function logout(){const lastUid=S&&S.uid;reqState=null;S=blank();data=empty();demo=null;edit=null;qr=null;prof=null;form2=null;pending=null;msg='';confirmOut=false;try{if(lastUid)localStorage.removeItem(CK(lastUid));localStorage.removeItem(KEY)}catch(e){}try{AS.removeItem(AK)}catch(e){}render()}
 // change history, written by the database itself; only admins can read it
 var history_=null;
 const baseSettings=settings;
@@ -173,7 +179,7 @@ const IDLE_MS=(+CFG.idleMinutes||15)*60000;var lastAct=Date.now();
 ['pointerdown','keydown','scroll','touchstart','mousemove'].forEach(ev=>addEventListener(ev,()=>{lastAct=Date.now()},{passive:true,capture:true}));
 function idleCheck(){if(!S.token||Date.now()-lastAct<IDLE_MS)return;
  // lock only: the farm data and any unsent changes stay on this device and sync after the next sign-in
- S.token=null;S.refresh=null;persist();try{sessionStorage.removeItem(AK)}catch(e){}edit=null;qr=null;form2=null;reqState=null;newAcct=false;mode='worker';msg=L('Waa laguu xiray sababtoo ah 15 daqiiqo lama isticmaalin. Mar kale gal.','You were signed out after 15 minutes of no use. Please sign in again.');render()}
+ S.token=null;S.refresh=null;persist();edit=null;qr=null;form2=null;reqState=null;newAcct=false;mode='worker';msg=L('Waa laguu xiray sababtoo ah 15 daqiiqo lama isticmaalin. Mar kale gal.','You were signed out after 15 minutes of no use. Please sign in again.');render()}
 setInterval(idleCheck,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)idleCheck()});
 // ---------- change and recover password ----------
 var recovery=null;
@@ -244,7 +250,7 @@ function refresh(){if(document.getElementById('otpform')||document.getElementByI
 load();go(location.hash.slice(1));sync();
 navigator.storage?.persist?.().catch(()=>{}); // ask the browser not to clear unsent records
 addEventListener('online',sync);addEventListener('offline',refresh);
-addEventListener('storage',e=>{if(e.key===KEY){load();refresh()}});
+addEventListener('storage',e=>{if(S&&S.uid&&e.key===CK(S.uid)){const t=S.token,r=S.refresh;load();S.token=t;S.refresh=r;refresh()}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
 setInterval(()=>{if(!document.hidden)sync()},300000);
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
