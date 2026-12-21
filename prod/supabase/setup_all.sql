@@ -166,3 +166,48 @@ create or replace function public.my_request_status() returns text language sql 
  select status from public.access_requests where user_id=auth.uid() $$;
 revoke execute on function public.my_request_status() from public, anon;
 grant execute on function public.my_request_status() to authenticated;
+-- Per-person extra sections, last-seen, and admin user management
+alter table public.profiles add column if not exists extra text[] not null default '{}';
+alter table public.profiles add column if not exists last_seen timestamptz;
+
+create or replace function public.my_extra() returns text[] language sql stable security definer set search_path='' as $$
+ select coalesce((select extra from public.profiles where user_id=auth.uid()),'{}') $$;
+revoke execute on function public.my_extra() from public, anon;
+grant execute on function public.my_extra() to authenticated;
+
+create or replace function public.can_write(c text) returns boolean language sql stable set search_path='' as $$
+ select coalesce(case public.my_role()
+     when 'admin'   then true
+     when 'worker'  then c in ('animals','breeding','health','feeding','inventory','weights','photos')
+     when 'vet'     then c in ('animals','breeding','health','weights','photos')
+     when 'finance' then c in ('finance','feeding','inventory','debts')
+   end, false)
+   or coalesce(public.my_role() in ('worker','vet','finance') and c = any(public.my_extra()), false) $$;
+
+create or replace function public.touch_seen() returns void language sql security definer set search_path='' as $$
+ update public.profiles set last_seen=now() where user_id=auth.uid() and (last_seen is null or last_seen < now()-interval '1 minute') $$;
+revoke execute on function public.touch_seen() from public, anon;
+grant execute on function public.touch_seen() to authenticated;
+
+create or replace function public.admin_users() returns table(user_id uuid,email text,role text,extra text[],last_seen timestamptz,last_sign_in_at timestamptz,created_at timestamptz,status text)
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ return query select u.id,u.email::text,p.role,coalesce(p.extra,'{}'),p.last_seen,u.last_sign_in_at,u.created_at,r.status
+  from auth.users u left join public.profiles p on p.user_id=u.id left join public.access_requests r on r.user_id=u.id
+  order by greatest(p.last_seen,u.last_sign_in_at) desc nulls last, u.created_at desc;
+end $$;
+revoke execute on function public.admin_users() from public, anon;
+grant execute on function public.admin_users() to authenticated;
+
+create or replace function public.set_user_access(uid uuid,new_role text,new_extra text[]) returns void
+language plpgsql security definer set search_path='' as $$
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ if new_role not in ('admin','worker','vet','finance','backup') then raise exception 'bad role'; end if;
+ if uid=auth.uid() and new_role<>'admin' then raise exception 'cannot demote yourself'; end if;
+ if exists(select 1 from unnest(coalesce(new_extra,'{}')) x where x not in ('animals','breeding','health','feeding','inventory','weights','photos','finance','debts')) then raise exception 'bad section'; end if;
+ update public.profiles set role=new_role, extra=coalesce(new_extra,'{}') where user_id=uid;
+end $$;
+revoke execute on function public.set_user_access(uuid,text,text[]) from public, anon;
+grant execute on function public.set_user_access(uuid,text,text[]) to authenticated;

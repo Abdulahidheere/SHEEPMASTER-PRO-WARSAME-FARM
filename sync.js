@@ -1,7 +1,7 @@
 // ---------- Supabase login + offline-first sync ----------
 var S,syncing=false,offline=false,confirmOut=false,again=false;
 const CFG=window.SM_CONFIG,KEY='sm_state';
-const blank=()=>({token:null,refresh:null,uid:null,email:'',role:null,outbox:{},rejected:[],data:empty()});
+const blank=()=>({token:null,refresh:null,uid:null,email:'',role:null,extra:[],outbox:{},rejected:[],data:empty()});
 // Login lives only as long as the browser tab/app stays open (sessionStorage), so closing the
 // page signs the person out. Farm data and unsent changes stay on the device (localStorage).
 // Set sessionOnly:false in config.js to keep people signed in between visits.
@@ -27,8 +27,8 @@ async function sync(){
  if(!S.token||!navigator.onLine)return refresh();
  syncing=true;const uid=S.uid;refresh();
  try{
-  let r=await authed('/rest/v1/profiles?select=role&user_id=eq.'+encodeURIComponent(uid));if(!r.ok)throw Error(r.status);
-  const role=(await r.json())[0]?.role||null;if(S.uid!==uid)return;
+  let r=await authed('/rest/v1/profiles?select=role,extra&user_id=eq.'+encodeURIComponent(uid));if(!r.ok)throw Error(r.status);
+  const prof0=(await r.json())[0]||{},role=prof0.role||null;if(S.uid!==uid)return;S.extra=Array.isArray(prof0.extra)?prof0.extra:[];
   if(role&&wantAs){const isA=role==='admin',pick=wantAs;wantAs=null;if(pick==='admin'&&!isA){logout();msg=L('Akoonkan ma aha Admin. Dooro "Shaqaale".','This account is not an Admin. Choose "Worker".');render();return}if(pick==='worker'&&isA){logout();msg=L('Akoonkan waa Admin. Dooro "Admin".','This account is an Admin. Choose "Admin".');render();return}}
   S.role=role;if(!role){data=empty();persist();return}
   for(const[k,op]of Object.entries(S.outbox)){
@@ -45,7 +45,7 @@ async function sync(){
   for(let i=0;i<want.length;i+=50)for(const x of await pages(`select=id,data&collection=eq.photos&id=in.(${want.slice(i,i+50).map(encodeURIComponent).join(',')})&order=id`))fresh.photos[x.id]=x.data;
   if(S.uid!==uid)return;S.pv=seen;
   for(const op of Object.values(S.outbox)){if(op.deleted)delete fresh[op.collection][op.id];else fresh[op.collection][op.id]=op.data}
-  data=fresh;offline=false;persist();if(S.role==='admin')loadReq();
+  data=fresh;offline=false;persist();if(S.role==='admin'){loadReq();loadUsers()}touchSeen();
  }catch(e){offline=true}
  finally{syncing=false;refresh();if(again){again=false;sync()}}}
 function solo(html){app.className='solo';tabs.hidden=true;side.hidden=true;main.innerHTML=`<div class="login"><img src="${LOGO}" alt="Warsame-Farm">${html}</div>`}
@@ -111,6 +111,35 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-appr
  const uid=b.dataset.approve||b.dataset.deny,role=b.dataset.approve?document.getElementById('rl_'+uid).value:null;b.disabled=true;
  try{const r=await authed('/rest/v1/rpc/review_request',{method:'POST',body:JSON.stringify({uid,new_role:role})});if(!r.ok)throw 0;msg=role?L('Waa la oggolaaday.','Approved.'):L('Waa la diiday.','Denied.');loadReq();render()}
  catch(x){msg=L('Lama dhammaystirin. Hubi internetka.','Could not finish. Check your internet.');render()}});
+// ---------- people list, per-person extra sections, last seen ----------
+var users=null,lastTouch=0;
+function touchSeen(){if(Date.now()-lastTouch<120000||!S.token||!S.role)return;lastTouch=Date.now();authed('/rest/v1/rpc/touch_seen',{method:'POST',body:'{}'}).catch(()=>{})}
+function loadUsers(){authed('/rest/v1/rpc/admin_users',{method:'POST',body:'{}'}).then(r=>r.ok?r.json():null).then(j=>{if(j){users=j;refresh()}}).catch(()=>{})}
+const SECTIONS=()=>[['finance',L('Lacagta','Finance')],['debts',L('Deymaha','Debts')],['animals',L('Xoolaha','Animals')],['breeding',L('Taranka','Breeding')],['health',L('Caafimaadka','Health')],['feeding',L('Quudinta','Feeding')],['inventory',L('Bakhaarka','Inventory')],['weights',L('Miisaanka','Weights')]];
+const ago=t=>{if(!t)return L('weli ma gelin','never signed in');const m=Math.round((Date.now()-new Date(t))/60000);if(m<3)return L('● hadda online','● online now');if(m<60)return L(`${m} daqiiqo kahor`,`${m} min ago`);if(m<1440)return L(`${Math.round(m/60)} saac kahor`,`${Math.round(m/60)} h ago`);return new Date(t).toLocaleDateString()+' '+new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})};
+const seenOf=u=>{const a=u.last_seen&&new Date(u.last_seen),b=u.last_sign_in_at&&new Date(u.last_sign_in_at);return a&&b?(a>b?u.last_seen:u.last_sign_in_at):(u.last_seen||u.last_sign_in_at)};
+const who=u=>esc(showName(u.email||''));
+const statusOf=u=>!u.role?(u.status==='denied'?L('La diiday','Declined'):L('Sugaya oggolaansho','Waiting approval')):ago(seenOf(u));
+const usersDash=dash;
+dash=function(){const list=(users||[]).filter(u=>u.user_id!==S.uid).slice(0,8);
+ const card=S.role==='admin'&&users?`<div class="card"><h2>${L('Dadka iyo xaaladdooda','People and their status')}</h2>${list.length?`<div class="scroll"><table><tr><th>${L('Qofka','Person')}</th><th>${L('Door','Role')}</th><th>${L('Xaalad / markii ugu dambeysay','Status / last seen')}</th></tr>${list.map(u=>`<tr><td>${who(u)}</td><td>${u.role?roleName(u.role):'—'}</td><td>${statusOf(u)}</td></tr>`).join('')}</table></div>`:`<p class="mut">${L('Qof kale weli ma jiro.','No other people yet.')}</p>`}</div>`:'';
+ return usersDash()+card};
+const usersSettings=settings;
+settings=function(){const base=usersSettings();if(S.role!=='admin'||!users)return base;
+ const rows=users.filter(u=>u.role&&u.user_id!==S.uid).map(u=>`<tr><td>${who(u)}<br><span class="mut">${statusOf(u)}</span></td><td><select id="ur_${esc(u.user_id)}">${REQ_ROLES.map(r=>`<option value="${r}"${r===u.role?' selected':''}>${roleName(r)}</option>`).join('')}</select><details><summary>${L('Qaybo dheeraad ah','Extra sections')}${(u.extra||[]).length?` (${u.extra.length})`:''}</summary>${SECTIONS().map(([k,n])=>`<label class="chk"><input type="checkbox" id="ux_${esc(u.user_id)}_${k}"${(u.extra||[]).includes(k)?' checked':''}> ${n}</label>`).join('')}</details></td><td><button class="pri" data-saveuser="${esc(u.user_id)}">${L('Keydi','Save')}</button></td></tr>`).join('');
+ return base+`<div class="card"><h2>${L('Maamulka dadka','Manage people')}</h2><p class="mut">${L('Beddel doorka qof, ama u fur qayb xasaas ah (tusaale lacagta) qof gaar ah oo keliya. Dadka kale ma arkaan.','Change a person\'s role, or open a sensitive section (e.g. finance) for one person only. Others will not see it.')}</p>${rows?`<div class="scroll"><table><tr><th>${L('Qofka','Person')}</th><th>${L('Door iyo qaybo','Role and sections')}</th><th></th></tr>${rows}</table></div>`:`<p class="mut">${L('Qof kale weli ma jiro.','No other people yet.')}</p>`}</div>`};
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-saveuser]');if(!b||S.role!=='admin')return;
+ const uid=b.dataset.saveuser,role=document.getElementById('ur_'+uid).value,extra=SECTIONS().map(x=>x[0]).filter(k=>document.getElementById('ux_'+uid+'_'+k)?.checked);b.disabled=true;
+ try{const r=await authed('/rest/v1/rpc/set_user_access',{method:'POST',body:JSON.stringify({uid,new_role:role,new_extra:extra})});if(!r.ok)throw 0;msg=L('Waa la keydiyey.','Saved.');await new Promise(res=>{loadUsers();setTimeout(res,300)});render()}
+ catch(x){msg=L('Lama keydin. Hubi internetka.','Could not save. Check your internet.');render()}});
+setInterval(()=>{if(S.role==='admin'&&S.token&&!document.hidden){loadUsers();loadReq()}},60000);
+// ---------- sign out after 15 minutes without use ----------
+const IDLE_MS=(+CFG.idleMinutes||15)*60000;var lastAct=Date.now();
+['pointerdown','keydown','scroll','touchstart','mousemove'].forEach(ev=>addEventListener(ev,()=>{lastAct=Date.now()},{passive:true,capture:true}));
+function idleCheck(){if(!S.token||Date.now()-lastAct<IDLE_MS)return;
+ // lock only: the farm data and any unsent changes stay on this device and sync after the next sign-in
+ S.token=null;S.refresh=null;persist();try{sessionStorage.removeItem(AK)}catch(e){}edit=null;qr=null;form2=null;reqState=null;newAcct=false;mode='worker';msg=L('Waa laguu xiray sababtoo ah 15 daqiiqo lama isticmaalin. Mar kale gal.','You were signed out after 15 minutes of no use. Please sign in again.');render()}
+setInterval(idleCheck,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)idleCheck()});
 // ---------- change and recover password ----------
 var recovery=null;
 const authCall=(path,body,token,method='POST')=>fetch(CFG.url+'/auth/v1/'+path,{method,signal:AbortSignal.timeout(20000),headers:{apikey:CFG.key,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});
