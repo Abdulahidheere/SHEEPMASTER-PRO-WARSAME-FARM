@@ -189,6 +189,7 @@ create or replace function public.touch_seen() returns void language sql securit
 revoke execute on function public.touch_seen() from public, anon;
 grant execute on function public.touch_seen() to authenticated;
 
+drop function if exists public.admin_users();
 create or replace function public.admin_users() returns table(user_id uuid,email text,role text,extra text[],last_seen timestamptz,last_sign_in_at timestamptz,created_at timestamptz,status text)
 language plpgsql stable security definer set search_path='' as $$
 begin
@@ -251,3 +252,46 @@ grant execute on function public.create_task(text,text,date,uuid) to authenticat
 grant execute on function public.set_task_done(uuid,boolean) to authenticated;
 grant execute on function public.delete_task(uuid) to authenticated;
 revoke all on public.tasks from anon;
+
+-- ===== The owner (first admin) cannot be changed or removed by anyone else =====
+alter table public.profiles add column if not exists is_owner boolean not null default false;
+update public.profiles set is_owner=true where user_id=(select id from auth.users where email='ADIGA@example.com');
+create or replace function public.review_request(uid uuid,new_role text) returns void
+language plpgsql security definer set search_path=public as $$
+declare e text;
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ if exists(select 1 from public.profiles where user_id=uid and is_owner) and uid<>auth.uid() then raise exception 'the owner is protected'; end if;
+ if new_role is null then
+  if uid=auth.uid() then raise exception 'cannot deny yourself'; end if;
+  delete from public.profiles where user_id=uid;
+  update public.access_requests set status='denied' where user_id=uid;
+ else
+  if new_role not in ('admin','worker','vet','finance','backup') then raise exception 'bad role'; end if;
+  select email into e from public.access_requests where user_id=uid;
+  insert into public.profiles(user_id,full_name,role) values(uid,split_part(coalesce(e,''),'@',1),new_role)
+   on conflict(user_id) do update set role=excluded.role;
+  update public.access_requests set status='approved' where user_id=uid;
+ end if;
+end $$;
+create or replace function public.set_user_access(uid uuid,new_role text,new_extra text[]) returns void
+language plpgsql security definer set search_path='' as $$
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ if exists(select 1 from public.profiles where user_id=uid and is_owner) then raise exception 'the owner is protected'; end if;
+ if new_role not in ('admin','worker','vet','finance','backup') then raise exception 'bad role'; end if;
+ if uid=auth.uid() and new_role<>'admin' then raise exception 'cannot demote yourself'; end if;
+ if exists(select 1 from unnest(coalesce(new_extra,'{}')) x where x not in ('animals','breeding','health','feeding','inventory','weights','photos','finance','debts')) then raise exception 'bad section'; end if;
+ update public.profiles set role=new_role, extra=coalesce(new_extra,'{}') where user_id=uid;
+end $$;
+drop function if exists public.admin_users();
+create or replace function public.admin_users() returns table(user_id uuid,email text,role text,extra text[],last_seen timestamptz,last_sign_in_at timestamptz,created_at timestamptz,status text,is_owner boolean)
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ return query select u.id,u.email::text,p.role,coalesce(p.extra,'{}'),p.last_seen,u.last_sign_in_at,u.created_at,r.status,coalesce(p.is_owner,false)
+  from auth.users u left join public.profiles p on p.user_id=u.id left join public.access_requests r on r.user_id=u.id
+  order by greatest(p.last_seen,u.last_sign_in_at) desc nulls last, u.created_at desc;
+end $$;
+revoke execute on function public.admin_users() from public, anon;
+grant execute on function public.admin_users() to authenticated;

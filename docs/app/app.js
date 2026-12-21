@@ -410,17 +410,26 @@ function noAccess(){
  if(!waitTimer)waitTimer=setInterval(()=>{if(S.token&&!S.role&&!syncing)checkWait()},8000);
  if(reqState===null&&!syncing)checkWait();
  const denied=reqState==='denied';
- solo(`<div class="wait">${denied?'<div class="big">✕</div>':'<div class="spin" aria-hidden="true"></div>'}<h1>${denied?L('Codsigaaga waa la diiday','Your request was declined'):L('Sug oggolaanshaha','Waiting for approval')}</h1><p>${denied?L('Maamuluhu ma oggolaan gelitaankan. La xiriir isaga haddii ay khalad tahay.','The admin did not approve this access. Contact them if this is a mistake.'):L('Codsigaaga waa la helay. Sug inta maamuluhu ka oggolaanayo. Bogga isla markiiba wuu furmayaa marka la oggolaado.','Your request was received. Please wait while the admin approves it. This page opens by itself once approved.')}</p><p class="mut">${esc(showName(S.email||''))}</p>${denied?'':`<p><b>${L('Mahadsanid.','Thank you.')}</b></p>`}${offline||!navigator.onLine?`<div class="note">${L('Internet ayaa loo baahan yahay.','Internet is needed.')}</div>`:''}<button data-sync>${L('Hubi hadda','Check now')}</button><button class="del" data-logout>${L('Ka bax','Sign out')}</button></div>`)}
+ solo(`<div class="wait">${denied?'<div class="big">✕</div>':'<div class="spin" aria-hidden="true"></div>'}<h1>${denied?L('Codsigaaga waa la diiday','Your request was declined'):L('Sug oggolaanshaha','Waiting for approval')}</h1><p>${denied?L('Mahadsanid, laakiin maamuluhu ma oggolaan gelitaankan. La xiriir isaga haddii ay khalad tahay.','Thank you, but the admin did not approve this access. Contact them if this is a mistake.'):L('Codsigaaga waa la helay. Sug inta maamuluhu ka oggolaanayo. Bogga isla markiiba wuu furmayaa marka la oggolaado.','Your request was received. Please wait while the admin approves it. This page opens by itself once approved.')}</p><p class="mut">${esc(showName(S.email||''))}</p>${denied?'':`<p><b>${L('Mahadsanid.','Thank you.')}</b></p>`}${offline||!navigator.onLine?`<div class="note">${L('Internet ayaa loo baahan yahay.','Internet is needed.')}</div>`:''}<button data-sync>${L('Hubi hadda','Check now')}</button><button class="del" data-logout>${L('Ka bax','Sign out')}</button></div>`)}
 // people without email sign in with a phone number (with country code).
 // It is stored as <number>@phone.example.com, a reserved domain that receives no mail.
 const PHONE='@phone.example.com';
 function loginName(t){t=String(t).trim();if(t.includes('@'))return t;const n=t.replace(/[\s()-]/g,'').replace(/^(\+|00)/,'');return /^[1-9]\d{7,14}$/.test(n)?n+PHONE:null}
 const showName=e=>e.endsWith(PHONE)?'+'+e.slice(0,-PHONE.length):e;
+const LK='sm_lock';
+function lockGet(){try{return JSON.parse(localStorage.getItem(LK))||{}}catch(e){return{}}}
+function lockSet(o){try{localStorage.setItem(LK,JSON.stringify(o))}catch(e){}}
+const lockMsg=u=>L(`Waxaad ku cilcilay user ama furaha qaldan. Fadlan ku soo noqo ${Math.max(1,Math.ceil((u-Date.now())/60000))} daqiiqo kadib.`,`Too many wrong attempts. Please come back in ${Math.max(1,Math.ceil((u-Date.now())/60000))} minutes.`);
 async function signIn(form){const v=Object.fromEntries(new FormData(form)),b=form.querySelector('button'),who=loginName(v.email);
+ {const lk=lockGet()[String(who||v.email).toLowerCase()];if(lk&&lk.until>Date.now()){msg=lockMsg(lk.until);return render()}}
  if(!who){msg=L('Geli email, ama lambarka oo leh koodhka dalka (tusaale 252612345678).','Enter an email, or a number with country code (e.g. 252612345678).');return render()}
  b.disabled=true;
  try{const r=await fetch(CFG.url+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:CFG.key,'Content-Type':'application/json'},body:JSON.stringify({email:who,password:v.password})});
-  if(!r.ok){msg=L('Email/lambar ama furaha sirta waa khalad.','Wrong email, number or password.');return render()}
+  if(!r.ok){if(r.status===429){msg=L('Isku day badan. Wax yar sug oo isku day mar kale.','Too many tries. Wait a little and try again.');return render()}
+   const all=lockGet(),k=String(who).toLowerCase(),e=all[k]&&!(all[k].until&&all[k].until<=Date.now())?all[k]:{n:0};e.n=(e.n||0)+1;
+   if(e.n>=3){e.until=Date.now()+15*60000;e.n=0;all[k]=e;lockSet(all);msg=lockMsg(e.until)}else{all[k]=e;lockSet(all);msg=L(`Email/lambar ama furaha sirta waa khalad. (${e.n}/3)`,`Wrong email, number or password. (${e.n}/3)`)}
+   return render()}
+  {const all=lockGet();delete all[String(who).toLowerCase()];lockSet(all)}
   const j=await r.json();
   if(S.uid&&S.uid!==j.user.id){if(Object.keys(S.outbox).length){msg=L('Qof kale ayaa leh xog aan la dirin. Isaga ha galo marka hore.','Another user has unsynced changes here. They must sign in first.');return render()}S=blank();data=empty()}
   wantAs=mode;Object.assign(S,{token:j.access_token,refresh:j.refresh_token,uid:j.user.id,email:j.user.email});msg='';persist();render();sync()}
@@ -444,8 +453,8 @@ settings=function(){
  const rows=(reqs||[]).map(x=>`<tr><td>${esc(x.email)}</td><td>${esc((x.created_at||'').slice(0,10))}</td><td>${reqStatus(x.status)}</td><td>${x.user_id===S.uid?'':`<select id="rl_${esc(x.user_id)}">${REQ_ROLES.map(r=>`<option value="${r}">${roleName(r)}</option>`).join('')}</select> <button class="pri" data-approve="${esc(x.user_id)}">${L('Oggolow','Approve')}</button> <button class="del" data-deny="${esc(x.user_id)}">${L('Diid','Deny')}</button>`}</td></tr>`).join('');
  return reqSettings()+`<div class="card"><h2>${L('Codsiyada gelitaanka','Access requests')}</h2><p class="mut">${L('Akoon cusub ma arki karo xog ilaa aad door siiso. Dooro door, kadibna riix Oggolow, ama Diid.','A new account sees no data until you give it a role. Choose a role, then Approve, or Deny.')}</p>${reqs===null?`<p class="mut">${L('Waa la soo rarayaa…','Loading…')}</p>`:reqs.length?`<div class="scroll"><table><tr><th>Email / ${L('Lambar','Phone')}</th><th>${L('Taariikh','Date')}</th><th>${L('Xaalad','Status')}</th><th></th></tr>${rows}</table></div>`:`<p class="mut">${L('Codsi ma jiro.','No requests.')}</p>`}</div>`};
 const reqDash=dash;
-dash=function(){const n=(reqs||[]).filter(x=>x.status==='pending').length;
- return (S.role==='admin'&&n?`<div class="note"><a href="#settings" style="color:inherit">${L(`${n} akoon oo cusub ayaa sugaya oggolaanshahaaga. Riix halkan.`,`${n} new account(s) waiting for your approval. Tap here.`)}</a></div>`:'')+reqDash()};
+dash=function(){const pend=(reqs||[]).filter(x=>x.status==='pending'),n=pend.length,names=pend.slice(0,3).map(x=>esc(showName(x.email||''))).join(', ')+(n>3?' +'+(n-3):'');
+ return (S.role==='admin'&&n?`<div class="note"><a href="#settings" style="color:inherit">${L(`Akoon cusub ayaa codsaday: ${names}. Riix halkan si aad u oggolaato ama u diido.`,`New account requested: ${names}. Tap here to approve or deny.`)}</a></div>`:'')+reqDash()};
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-approve],[data-deny]');if(!b||S.role!=='admin')return;
  const uid=b.dataset.approve||b.dataset.deny,role=b.dataset.approve?document.getElementById('rl_'+uid).value:null;b.disabled=true;
  try{const r=await authed('/rest/v1/rpc/review_request',{method:'POST',body:JSON.stringify({uid,new_role:role})});if(!r.ok)throw 0;msg=role?L('Waa la oggolaaday.','Approved.'):L('Waa la diiday.','Denied.');loadReq();render()}
@@ -465,7 +474,7 @@ dash=function(){const list=(users||[]).filter(u=>u.user_id!==S.uid).slice(0,8);
  return usersDash()+card};
 const usersSettings=settings;
 settings=function(){const base=usersSettings();if(S.role!=='admin'||!users)return base;
- const rows=users.filter(u=>u.role&&u.user_id!==S.uid).map(u=>`<tr><td>${who(u)}<br><span class="mut">${statusOf(u)}</span></td><td><select id="ur_${esc(u.user_id)}">${REQ_ROLES.map(r=>`<option value="${r}"${r===u.role?' selected':''}>${roleName(r)}</option>`).join('')}</select><details><summary>${L('Qaybo dheeraad ah','Extra sections')}${(u.extra||[]).length?` (${u.extra.length})`:''}</summary>${SECTIONS().map(([k,n])=>`<label class="chk"><input type="checkbox" id="ux_${esc(u.user_id)}_${k}"${(u.extra||[]).includes(k)?' checked':''}> ${n}</label>`).join('')}</details></td><td><button class="pri" data-saveuser="${esc(u.user_id)}">${L('Keydi','Save')}</button></td></tr>`).join('');
+ const rows=users.filter(u=>u.role&&u.user_id!==S.uid).map(u=>u.is_owner?`<tr><td>${who(u)}<br><span class="mut">${statusOf(u)}</span></td><td>🔒 ${L('Mulkiilaha (la ilaaliyey)','Owner (protected)')}</td><td></td></tr>`:`<tr><td>${who(u)}<br><span class="mut">${statusOf(u)}</span></td><td><select id="ur_${esc(u.user_id)}">${REQ_ROLES.map(r=>`<option value="${r}"${r===u.role?' selected':''}>${roleName(r)}</option>`).join('')}</select><details><summary>${L('Qaybo dheeraad ah','Extra sections')}${(u.extra||[]).length?` (${u.extra.length})`:''}</summary>${SECTIONS().map(([k,n])=>`<label class="chk"><input type="checkbox" id="ux_${esc(u.user_id)}_${k}"${(u.extra||[]).includes(k)?' checked':''}> ${n}</label>`).join('')}</details></td><td><button class="pri" data-saveuser="${esc(u.user_id)}">${L('Keydi','Save')}</button></td></tr>`).join('');
  return base+`<div class="card"><h2>${L('Maamulka dadka','Manage people')}</h2><p class="mut">${L('Beddel doorka qof, ama u fur qayb xasaas ah (tusaale lacagta) qof gaar ah oo keliya. Dadka kale ma arkaan.','Change a person\'s role, or open a sensitive section (e.g. finance) for one person only. Others will not see it.')}</p>${rows?`<div class="scroll"><table><tr><th>${L('Qofka','Person')}</th><th>${L('Door iyo qaybo','Role and sections')}</th><th></th></tr>${rows}</table></div>`:`<p class="mut">${L('Qof kale weli ma jiro.','No other people yet.')}</p>`}</div>`};
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-saveuser]');if(!b||S.role!=='admin')return;
  const uid=b.dataset.saveuser,role=document.getElementById('ur_'+uid).value,extra=SECTIONS().map(x=>x[0]).filter(k=>document.getElementById('ux_'+uid+'_'+k)?.checked);b.disabled=true;
@@ -516,7 +525,7 @@ loginView=function(){
  if(recovery)return solo(`<h1>${L('Furaha cusub','New password')}</h1>${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}<form id="resetpw">${newPw()}<button class="pri">${L('Keydi','Save')}</button></form><button data-cancelreset>${L('Ka noqo','Cancel')}</button>`);
  passLogin();main.querySelector('.login').insertAdjacentHTML('beforeend',`<button data-forgot>${L('Ma illowday furaha?','Forgot password?')}</button>`)};
 const passRender=render;
-render=function(){if(recovery){loginView();return}passRender()};
+render=function(){if(recovery){loginView();return}passRender();if(S.token&&S.role){const row=main.querySelector('header .row');if(row&&!row.querySelector('[data-logout]'))row.insertAdjacentHTML('beforeend',`<button class="del" data-logout>${confirmOut?L('Xog lama dirin! Riix mar kale','Unsent data! Tap again'):L('Ka bax','Sign out')}</button>`)}};
 const say=t=>{msg=t;render();scrollTo(0,0)};
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
  if('cancelreset'in b.dataset){recovery=null;say('')}
