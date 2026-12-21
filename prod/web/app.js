@@ -462,7 +462,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  else if('forgot'in b.dataset){const email=document.getElementById('email').value.trim();if(!email)return say(L('Marka hore email-kaaga qor, kadib mar kale riix.','Type your email first, then press again.'));
   const who=loginName(email);if(!who||who.endsWith(PHONE))return say(L('Haddii aad lambar ku gasho, maamulaha weydiiso furo cusub.','If you sign in with a number, ask the admin for a new password.'));
   b.disabled=true;
-  try{const r=await authCall('recover?redirect_to='+encodeURIComponent(location.origin+location.pathname),{email});say(r.ok?L('Haddii email-kaas diiwaangashan yahay, link ayaa laguu soo diray. Eeg Spam sidoo kale.','If that email is registered, a link has been sent. Check Spam too.'):L('Lama diri karin. Wax yar sug oo isku day mar kale.','Could not send. Wait a little and try again.'))}
+  try{const r=await authCall('recover?redirect_to='+encodeURIComponent(location.origin+location.pathname),{email});if(r.ok){otpPhone=who;otpKind='email';otpToken=null;msg='';render()}else say(L('Lama diri karin. Wax yar sug oo isku day mar kale.','Could not send. Wait a little and try again.'))}
   catch(x){say(L('Internet ayaa loo baahan yahay.','Internet is needed.'))}}});
 document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='chpw'&&f.id!=='resetpw')return;e.preventDefault();e.stopImmediatePropagation();
  const v=Object.fromEntries(new FormData(f));
@@ -479,11 +479,11 @@ document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='chpw'&&
  if(h.get('type')==='recovery'&&h.get('access_token')){recovery=h.get('access_token');history.replaceState(null,'',location.pathname)}
  else if(h.get('error_description')){msg=L('Link-gu wuu dhacay ama waa la isticmaalay. Mid cusub codso.','That link has expired or was already used. Request a new one.');history.replaceState(null,'',location.pathname)}}
 // ---------- password reset by SMS code (needs an SMS provider set up in Supabase) ----------
-var otpPhone=null;
+var otpPhone=null,otpKind='sms';
 const otpLogin=loginView;
 loginView=function(){
  if(!otpPhone||recovery)return otpLogin();
- solo(`<h1>${L('Furaha cusub','New password')}</h1><p>${L('Haddii lambarkaas diiwaangashan yahay, kood SMS ah ayaa loo diray','If that number is registered, a code was sent by SMS to')} <b>${esc(otpPhone)}</b></p>${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}<form id="otpform"><label>${L('Koodka SMS-ka','SMS code')}<input id="otp" name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,10}" required></label>${newPw()}<button class="pri">${L('Keydi','Save')}</button></form><button data-cancelotp>${L('Ka noqo','Cancel')}</button>`)};
+ solo(`<h1>${L('Furaha cusub','New password')}</h1><p>${otpKind==='email'?L('Haddii email-kaas diiwaangashan yahay, kood ayaa loo diray (eeg Spam sidoo kale)','If that email is registered, a code was sent to (check Spam too)'):L('Haddii lambarkaas diiwaangashan yahay, kood SMS ah ayaa loo diray','If that number is registered, a code was sent by SMS to')} <b>${esc(otpPhone)}</b></p>${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}<form id="otpform"><label>${otpKind==='email'?L('Koodka email-ka','Email code'):L('Koodka SMS-ka','SMS code')}<input id="otp" name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,10}" required></label>${newPw()}<button class="pri">${L('Keydi','Save')}</button></form><button data-cancelotp>${L('Ka noqo','Cancel')}</button>`)};
 var otpToken=null;
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
  if('cancelotp'in b.dataset){otpPhone=null;otpToken=null;msg='';render();return}
@@ -492,7 +492,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  e.stopImmediatePropagation();b.disabled=true;const phone=showName(who);
  try{const r=await authCall('otp',{phone,create_user:false});
   if(r.status===429||r.status>=500)return say(L('Koodka lama diri karin. Wax yar sug ama maamulaha weydii.','Could not send the code. Wait a little or ask the admin.'));
-  otpPhone=phone;otpToken=null;msg='';render()}
+  otpPhone=phone;otpKind='sms';otpToken=null;msg='';render()}
  catch(x){say(L('Internet ayaa loo baahan yahay.','Internet is needed.'))}},true);
 document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='otpform')return;e.preventDefault();e.stopImmediatePropagation();
  const v=Object.fromEntries(new FormData(f)),btn=e.submitter,stop=t=>{btn&&(btn.disabled=false);warnBox(f,t)};
@@ -500,7 +500,7 @@ document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='otpform
  btn&&(btn.disabled=true);
  try{
   // a code works once, so keep the session if only the new password is refused
-  if(!otpToken){const r=await authCall('verify',{type:'sms',phone:otpPhone,token:v.otp.trim()});if(!r.ok)return stop(L('Koodku waa khalad ama wuu dhacay.','The code is wrong or has expired.'));otpToken=(await r.json()).access_token}
+  if(!otpToken){const r=await authCall('verify',otpKind==='email'?{type:'recovery',email:otpPhone,token:v.otp.trim()}:{type:'sms',phone:otpPhone,token:v.otp.trim()});if(!r.ok)return stop(L('Koodku waa khalad ama wuu dhacay.','The code is wrong or has expired.'));otpToken=(await r.json()).access_token}
   const r=await authCall('user',{password:v.pw1},otpToken,'PUT');
   if(!r.ok)return stop(L('Isticmaal furo ka adag oo ka duwan kii hore.','Use a stronger password that differs from the old one.'));
   otpPhone=null;otpToken=null;say(L('Furaha waa la beddelay. Hadda gal.','Password changed. Sign in now.'))}
