@@ -51,18 +51,20 @@ async function sync(){
   for(let i=0;i<want.length;i+=50)for(const x of await pages(`select=id,data&collection=eq.photos&id=in.(${want.slice(i,i+50).map(encodeURIComponent).join(',')})&order=id`))fresh.photos[x.id]=x.data;
   if(S.uid!==uid)return;S.pv=seen;
   for(const op of Object.values(S.outbox)){if(op.deleted)delete fresh[op.collection][op.id];else fresh[op.collection][op.id]=op.data}
-  data=fresh;offline=false;persist();if(S.role==='admin'){loadReq();loadUsers();loadGone()}loadTasks();touchSeen();
+  data=fresh;offline=false;persist();if(S.role==='admin'){loadReq();loadUsers();loadGone();loadResets()}loadTasks();touchSeen();
  }catch(e){offline=true}
  finally{syncing=false;refresh();if(again){again=false;sync()}}}
 function solo(html){app.className='solo';tabs.hidden=true;side.hidden=true;main.innerHTML=`<div class="login"><img src="${LOGO}" alt="Warsame-Farm">${html}</div>`;decorate(true)}
+// every tab has its own field names, so the browser keeps the saved logins of Admin, Worker and New apart
+const fv=f=>{const o=Object.fromEntries(new FormData(f)),r={};for(const[k,x]of Object.entries(o)){if(k.startsWith('u_'))r.email=x;else if(k.startsWith('p_')&&k.endsWith('2'))r.password2=x;else if(k.startsWith('p_'))r.password=x;else r[k]=x}return r};
 var newAcct=false,okText='',mode='worker',wantAs=null;
 function loginView(){const tg=`<div class="seg three" role="tablist"><button type="button" role="tab" aria-selected="${mode==='admin'}" data-acct="admin">Admin</button><button type="button" role="tab" aria-selected="${mode==='worker'}" data-acct="worker">${L('Shaqaale','Worker')}</button><button type="button" role="tab" aria-selected="${mode==='new'}" data-acct="new">${L('Cusub','New')}</button></div>`;
  const note=msg?`<div class="note${msg===okText?' ok':''}" role="alert">${esc(msg)}</div>`:'';
  solo(`<h1>SheepMaster Pro</h1><p class="sub">Warsame-Farm · ${newAcct?L('Codso gelitaan','Request access'):mode==='admin'?L('Gelitaanka maamulaha (Admin)','Admin sign-in'):L('Gelitaanka shaqaalaha','Staff sign-in')}</p>${tg}${note}`+(newAcct?
- `<form id="signup"><p class="mut">${L('Geli lambarkaaga ama Gmail-kaaga iyo fure cusub. Maamuluhu wuu helayaa codsigaaga, markuu oggolaadona waad geli kartaa.','Enter your number or Gmail and choose a password. The admin receives your request, and you can sign in once it is approved.')}</p><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="email" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="252612345678"></label><label>${L('Furaha sirta (ugu yaraan 8 xaraf)','Password (at least 8 characters)')}<input id="password" name="password" type="password" minlength="8" required autocomplete="new-password"></label><label>${L('Ku celi furaha sirta','Repeat password')}<input id="password2" name="password2" type="password" minlength="8" required autocomplete="new-password"></label><button class="pri">${L('Dir codsiga','Send request')}</button></form>`:
- `<form id="login"><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="email" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false"></label><label>${L('Furaha sirta','Password')}<input id="password" name="password" type="password" required autocomplete="current-password"></label><button class="pri">${L('Gal','Sign in')}</button></form><p class="mut hint">${L('Haddii aad cusub tahay, dooro "Cusub".','New here? Choose "New".')}</p>`)+`<button data-lang class="lg">${lang==='so'?'English':'Soomaali'}</button>`)}
-async function signUp(form){const v=Object.fromEntries(new FormData(form)),b=form.querySelector('button'),who=loginName(v.email);
- if(!who){msg=L('Geli email, ama lambarka oo leh koodhka dalka (tusaale 252612345678).','Enter an email, or a number with country code (e.g. 252612345678).');return render()}
+ `<form id="signup"><p class="mut">${L('Geli lambarkaaga ama Gmail-kaaga iyo fure cusub. Maamuluhu wuu helayaa codsigaaga, markuu oggolaadona waad geli kartaa.','Enter your number or Gmail and choose a password. The admin receives your request, and you can sign in once it is approved.')}</p><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="u_new" type="text" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="0617537152"></label><label>${L('Furaha sirta (ugu yaraan 8 xaraf)','Password (at least 8 characters)')}<input id="password" name="p_new" type="password" minlength="8" required autocomplete="new-password"></label><label>${L('Ku celi furaha sirta','Repeat password')}<input id="password2" name="p_new2" type="password" minlength="8" required autocomplete="new-password"></label><button class="pri">${L('Dir codsiga','Send request')}</button></form>`:
+ `<form id="login"><label>${L('Email ama lambarka telefoonka','Email or phone number')}<input id="email" name="u_${mode}" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="${mode==='admin'?'name@gmail.com':'0617537152 / name@gmail.com'}"></label><label>${L('Furaha sirta','Password')}<input id="password" name="p_${mode}" type="password" required autocomplete="current-password"></label><button class="pri">${L('Gal','Sign in')}</button></form><p class="mut hint">${L('Haddii aad cusub tahay, dooro "Cusub".','New here? Choose "New".')}</p>`)+`<button data-lang class="lg">${lang==='so'?'English':'Soomaali'}</button>`)}
+async function signUp(form){const v=fv(form),b=form.querySelector('button'),who=loginName(v.email);
+ if(!who){msg=badNum();return render()}
  if(String(v.password).length<8){msg=L('Furuhu waa inuu ahaadaa ugu yaraan 8 xaraf.','Password must be at least 8 characters.');return render()}
  if(v.password!==v.password2){msg=L('Labada fure isku mid ma aha.','The two passwords do not match.');return render()}
  b.disabled=true;
@@ -81,15 +83,19 @@ function noAccess(){
 // people without email sign in with a phone number (with country code).
 // It is stored as <number>@phone.example.com, a reserved domain that receives no mail.
 const PHONE='@phone.example.com';
-function loginName(t){t=String(t).trim();if(t.includes('@'))return t;const n=t.replace(/[\s()-]/g,'').replace(/^(\+|00)/,'');return /^[1-9]\d{7,14}$/.test(n)?n+PHONE:null}
+function loginName(t){t=String(t).trim();if(t.includes('@'))return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)?t:null;
+ const raw=t.replace(/[\s().-]/g,'');if(!/^\+?\d+$/.test(raw))return null;
+ let n;if(raw.startsWith('+'))n=raw.slice(1);else if(raw.startsWith('00'))n=raw.slice(2);else if(raw.startsWith('0'))n='252'+raw.slice(1);else if(raw.startsWith('252'))n=raw;else return null;
+ if(n.startsWith('252')?!/^252\d{8,9}$/.test(n):!/^[1-9]\d{7,14}$/.test(n))return null;return n+PHONE}
+const badNum=()=>L('Lambarka ama email-ku waa khalad. Lambarka ku bilow 0 (tusaale 0617537152) ama koodhka dalka (tusaale +252617537152).','Invalid number or email. Start the number with 0 (e.g. 0617537152) or the country code (e.g. +252617537152).');
 const showName=e=>e.endsWith(PHONE)?'+'+e.slice(0,-PHONE.length):e;
 const LK='sm_lock';
 function lockGet(){try{return JSON.parse(localStorage.getItem(LK))||{}}catch(e){return{}}}
 function lockSet(o){try{localStorage.setItem(LK,JSON.stringify(o))}catch(e){}}
 const lockMsg=u=>L(`Waxaad ku cilcilay user ama furaha qaldan. Fadlan ku soo noqo ${Math.max(1,Math.ceil((u-Date.now())/60000))} daqiiqo kadib.`,`Too many wrong attempts. Please come back in ${Math.max(1,Math.ceil((u-Date.now())/60000))} minutes.`);
-async function signIn(form){const v=Object.fromEntries(new FormData(form)),b=form.querySelector('button'),who=loginName(v.email);
+async function signIn(form){const v=fv(form),b=form.querySelector('button'),who=loginName(v.email);
  {const lk=lockGet()[String(who||v.email).toLowerCase()];if(lk&&lk.until>Date.now()){msg=lockMsg(lk.until);return render()}}
- if(!who){msg=L('Geli email, ama lambarka oo leh koodhka dalka (tusaale 252612345678).','Enter an email, or a number with country code (e.g. 252612345678).');return render()}
+ if(!who){msg=badNum();return render()}
  b.disabled=true;
  try{const r=await fetch(CFG.url+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:CFG.key,'Content-Type':'application/json'},body:JSON.stringify({email:who,password:v.password})});
   if(!r.ok){if(r.status===429){msg=L('Isku day badan. Wax yar sug oo isku day mar kale.','Too many tries. Wait a little and try again.');return render()}
@@ -154,7 +160,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-delu
  b.disabled=true;delAsk=null;
  try{const r=await authed('/rest/v1/rpc/delete_user',{method:'POST',body:JSON.stringify({uid})});if(!r.ok)throw 0;msg=L('Akoonka waa la tirtiray.','Account deleted.');loadUsers();loadReq();render()}
  catch(x){msg=L('Lama tirtiri karo (mulkiilaha iyo adiga laftaada looma ogola), ama hubi internetka.','Could not delete (the owner and yourself cannot be deleted), or check your internet.');render()}});
-setInterval(()=>{if(S.role==='admin'&&S.token&&!document.hidden){loadUsers();loadReq()}},60000);
+setInterval(()=>{if(S.role==='admin'&&S.token&&!document.hidden){loadUsers();loadReq();loadResets()}},60000);
 // ---------- tasks the admin gives to people, and deleted records the admin can restore ----------
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-again]');if(!b)return;b.disabled=true;try{await authed('/rest/v1/rpc/request_again',{method:'POST',body:'{}'});reqState='pending';render()}catch(x){b.disabled=false}});
 var tasks=null,gone=null,taskMsg='';
@@ -193,6 +199,35 @@ function decorate(solo){try{const host=solo?main.querySelector('.login'):main;if
 document.addEventListener('click',e=>{const t=e.target.closest('[data-daynight],[data-setlang]');if(!t)return;
  if(t.dataset.daynight!==undefined){const n=isDark()?'light':'dark';document.documentElement.dataset.theme=n;try{localStorage.setItem('sm_theme',n)}catch(x){}render();return}
  if(t.dataset.setlang&&t.dataset.setlang!==lang){lang=t.dataset.setlang;try{localStorage.setItem('sm_lang',lang)}catch(x){}render()}});
+// ---------- forgot password without email: write the new password, the admin confirms ----------
+const reqLogin=loginView;
+loginView=function(){
+ if(!resetWho||recovery)return reqLogin();
+ solo(`<h1>${L('Furaha cusub','New password')}</h1><p class="mut">${L('Qor lambarkaaga iyo furaha cusub ee aad rabto. Waxaa loo diraa maamulaha; markuu xaqiijiyo, ku gal furahan cusub.','Enter your number and the new password you want. It goes to the admin; once confirmed, sign in with this new password.')}</p>${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}<form id="pwreq"><label>${L('Lambarkaaga ama email-kaaga','Your number or email')}<input id="rq_login" name="login" type="text" required value="${esc(resetWho)}" autocomplete="off" autocapitalize="none" spellcheck="false"></label><label>${L('Furaha cusub ee aad rabto (ugu yaraan 8)','New password you want (at least 8)')}<input id="rq_pw1" name="pw1" type="password" minlength="8" required autocomplete="new-password"></label><label>${L('Ku celi furaha cusub','Repeat new password')}<input id="rq_pw2" name="pw2" type="password" minlength="8" required autocomplete="new-password"></label><button class="pri">${L('U dir maamulaha','Send to admin')}</button></form><button data-cancelrq>${L('Ka noqo','Cancel')}</button>`)};
+document.addEventListener('click',e=>{if(e.target.closest('[data-cancelrq]')){resetWho=null;msg='';render()}});
+document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='pwreq')return;e.preventDefault();e.stopImmediatePropagation();
+ const v=Object.fromEntries(new FormData(f)),btn=e.submitter,stop=t=>{btn&&(btn.disabled=false);warnBox(f,t)},who=loginName(v.login);
+ if(!who)return stop(badNum());
+ if(v.pw1.length<8)return stop(L('Furuhu waa inuu ahaadaa ugu yaraan 8 xaraf.','The password must be at least 8 characters.'));
+ if(v.pw1!==v.pw2)return stop(L('Labada furaha cusub isma laha.','The two new passwords do not match.'));
+ btn&&(btn.disabled=true);
+ try{const r=await fetch(CFG.url+'/rest/v1/rpc/request_password_reset',{method:'POST',signal:AbortSignal.timeout(20000),headers:{apikey:CFG.key,'Content-Type':'application/json'},body:JSON.stringify({p_login:who,p_new:v.pw1})});
+  if(!r.ok)return stop(L('Lama diri karin. Isku day mar kale.','Could not send. Try again.'));
+  resetWho=null;mode='worker';newAcct=false;msg=okText=L('Codsigaaga waa la diray. Maamuluhu wuu xaqiijin doonaa, kadibna ku gal furahaaga cusub. Haddii ay cilad jirto, la xiriir qaybta farsamada.','Your request was sent. The admin will confirm it, then sign in with your new password. If there is a problem, contact the technical department.');render()}
+ catch(x){stop(L('Internet ayaa loo baahan yahay.','Internet is needed.'))}},true);
+// admin: see and approve these requests
+var resets=null;
+function loadResets(){authed('/rest/v1/rpc/admin_reset_requests',{method:'POST',body:'{}'}).then(r=>r.ok?r.json():null).then(j=>{if(j){resets=j;refresh()}}).catch(()=>{})}
+const rsSettings=settings;
+settings=function(){const base=rsSettings();if(S.role!=='admin'||!resets||!resets.length)return base;
+ const rows=resets.map(x=>`<tr><td>${esc(showName(x.email))}</td><td>${fmtDT(x.created_at)}</td><td>${x.status==='pending'?L('Wuu sugayaa','Waiting'):x.status==='approved'?L('La oggolaaday','Approved'):L('La diiday','Denied')}</td><td>${x.status==='pending'?`<button class="pri" data-rsok="${esc(x.user_id)}">${L('Oggolow','Approve')}</button> <button class="del" data-rsno="${esc(x.user_id)}">${L('Diid','Deny')}</button>`:''}</td></tr>`).join('');
+ return base+`<div class="card"><h2>${L('Codsiyada furaha cusub','New password requests')}</h2><p class="mut">${L('Hubi qofka (wac ama la hadal) ka hor intaadan oggolaan. Furaha cusub adigu ma arkaysid, wuxuu geli doonaa isagoo isticmaalaya furaha uu doortay.','Confirm the person (call them) before approving. You cannot see the new password; they will sign in with the one they chose.')}</p><div class="scroll"><table><tr><th>${L('Qofka','Person')}</th><th>${L('Goorma','When')}</th><th>${L('Xaalad','Status')}</th><th></th></tr>${rows}</table></div></div>`};
+const rsDash=dash;
+dash=function(){const p=(resets||[]).filter(x=>x.status==='pending');
+ return (S.role==='admin'&&p.length?`<div class="note"><a href="#settings" style="color:inherit">${L(`Furo cusub ayaa codsaday: ${esc(p.slice(0,3).map(x=>showName(x.email)).join(', '))}. Riix halkan si aad u xaqiijiso.`,`New password requested: ${esc(p.slice(0,3).map(x=>showName(x.email)).join(', '))}. Tap here to confirm.`)}</a></div>`:'')+rsDash()};
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-rsok],[data-rsno]');if(!b||S.role!=='admin')return;b.disabled=true;
+ try{const ok=!!b.dataset.rsok,r=await authed('/rest/v1/rpc/review_reset',{method:'POST',body:JSON.stringify({uid:b.dataset.rsok||b.dataset.rsno,approve:ok})});if(!r.ok)throw 0;msg=ok?L('Furaha cusub waa la oggolaaday. Qofka wuu geli karaa.','Approved. The person can sign in with the new password.'):L('Waa la diiday.','Denied.');loadResets();render()}
+ catch(x){msg=L('Lama dhammaystirin. Hubi internetka.','Could not finish. Check your internet.');render()}});
 // ---------- sign out after 15 minutes without use ----------
 const IDLE_MS=(+CFG.idleMinutes||15)*60000;var lastAct=Date.now();
 ['pointerdown','keydown','scroll','touchstart','mousemove'].forEach(ev=>addEventListener(ev,()=>{lastAct=Date.now()},{passive:true,capture:true}));
@@ -201,7 +236,7 @@ function idleCheck(){if(!S.token||Date.now()-lastAct<IDLE_MS)return;
  S.token=null;S.refresh=null;persist();edit=null;qr=null;form2=null;reqState=null;newAcct=false;mode='worker';msg=L('Waa laguu xiray sababtoo ah 15 daqiiqo lama isticmaalin. Mar kale gal.','You were signed out after 15 minutes of no use. Please sign in again.');render()}
 setInterval(idleCheck,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)idleCheck()});
 // ---------- change and recover password ----------
-var recovery=null;
+var recovery=null,resetWho=null;
 const authCall=(path,body,token,method='POST')=>fetch(CFG.url+'/auth/v1/'+path,{method,signal:AbortSignal.timeout(20000),headers:{apikey:CFG.key,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});
 const pw=(id,so,en,auto)=>`<label>${L(so,en)}<input id="${id}" name="${id}" type="password" ${id==='current'?'':'minlength="8"'} required autocomplete="${auto}"></label>`;
 const newPw=()=>pw('pw1','Furaha cusub (ugu yaraan 8)','New password (at least 8)','new-password')+pw('pw2','Ku celi furaha cusub','Repeat new password','new-password');
@@ -210,7 +245,7 @@ settings=function(){return passSettings()+`<div class="card"><h2>${L('Beddel fur
 const passLogin=loginView;
 loginView=function(){
  if(recovery)return solo(`<h1>${L('Furaha cusub','New password')}</h1>${msg?`<div class="note" role="alert">${esc(msg)}</div>`:''}<form id="resetpw">${newPw()}<button class="pri">${L('Keydi','Save')}</button></form><button data-cancelreset>${L('Ka noqo','Cancel')}</button>`);
- passLogin();main.querySelector('.login').insertAdjacentHTML('beforeend',`<button data-forgot>${L('Ma illowday furaha?','Forgot password?')}</button>`)};
+ passLogin();if(resetWho)return;main.querySelector('.login').insertAdjacentHTML('beforeend',`<button data-forgot>${L('Ma illowday furaha?','Forgot password?')}</button>`)};
 const passRender=render;
 render=function(){if(recovery){loginView();return}passRender();if(S.token&&S.role){decorate(false);const lo=`<button class="del" data-logout>${confirmOut?L('Xog lama dirin! Riix mar kale','Unsent data! Tap again'):L('Ka bax','Sign out')}</button>`;
   if(!side.hidden&&!side.querySelector('[data-logout]'))side.insertAdjacentHTML('beforeend',`<div class="sideout">${lo}</div>`);
@@ -219,7 +254,7 @@ const say=t=>{msg=t;render();scrollTo(0,0)};
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
  if('cancelreset'in b.dataset){recovery=null;say('')}
  else if('forgot'in b.dataset){const email=document.getElementById('email').value.trim();if(!email)return say(L('Marka hore email-kaaga qor, kadib mar kale riix.','Type your email first, then press again.'));
-  const who=loginName(email);if(!who||who.endsWith(PHONE))return say(L('Haddii aad lambar ku gasho, maamulaha weydiiso furo cusub.','If you sign in with a number, ask the admin for a new password.'));
+  const who=loginName(email);if(!who)return say(badNum());if(who.endsWith(PHONE)){resetWho=showName(who);msg='';return render()}
   b.disabled=true;
   try{const r=await authCall('recover?redirect_to='+encodeURIComponent(location.origin+location.pathname),{email});if(r.ok){otpPhone=who;otpKind='email';otpToken=null;msg='';render()}else say(L('Lama diri karin. Wax yar sug oo isku day mar kale.','Could not send. Wait a little and try again.'))}
   catch(x){say(L('Internet ayaa loo baahan yahay.','Internet is needed.'))}}});

@@ -313,3 +313,53 @@ begin
 end $$;
 revoke execute on function public.delete_user(uuid) from public, anon;
 grant execute on function public.delete_user(uuid) to authenticated;
+
+-- ===== Forgot password for people without email: they ask, the admin approves =====
+create extension if not exists pgcrypto with schema extensions;
+create table if not exists public.reset_requests(
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  new_hash text,
+  created_at timestamptz not null default now(),
+  status text not null default 'pending' check (status in ('pending','approved','denied')));
+alter table public.reset_requests enable row level security;
+revoke all on public.reset_requests from anon, authenticated;
+create or replace function public.request_password_reset(p_login text,p_new text) returns void
+language plpgsql security definer set search_path='' as $$
+declare u uuid;
+begin
+ if p_new is null or length(p_new)<8 or length(p_new)>72 then raise exception 'weak password'; end if;
+ if (select count(*) from public.reset_requests where created_at>now()-interval '1 hour')>=30 then return; end if;
+ select id into u from auth.users where lower(email)=lower(trim(p_login));
+ if u is null then return; end if;
+ insert into public.reset_requests(user_id,new_hash,created_at,status)
+  values(u,extensions.crypt(p_new,extensions.gen_salt('bf',10)),now(),'pending')
+  on conflict(user_id) do update set new_hash=excluded.new_hash,created_at=now(),status='pending';
+end $$;
+revoke execute on function public.request_password_reset(text,text) from public;
+grant execute on function public.request_password_reset(text,text) to anon, authenticated;
+create or replace function public.admin_reset_requests() returns table(user_id uuid,email text,created_at timestamptz,status text)
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ return query select r.user_id,u.email::text,r.created_at,r.status from public.reset_requests r join auth.users u on u.id=r.user_id order by (r.status='pending') desc,r.created_at desc;
+end $$;
+revoke execute on function public.admin_reset_requests() from public, anon;
+grant execute on function public.admin_reset_requests() to authenticated;
+create or replace function public.review_reset(uid uuid,approve boolean) returns void
+language plpgsql security definer set search_path='' as $$
+declare h text;
+begin
+ if public.my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+ if exists(select 1 from public.profiles where user_id=uid and is_owner) and uid<>auth.uid() then raise exception 'the owner is protected'; end if;
+ select new_hash into h from public.reset_requests where user_id=uid and status='pending';
+ if h is null then return; end if;
+ if approve then
+  update auth.users set encrypted_password=h, updated_at=now() where id=uid;
+  delete from auth.refresh_tokens where user_id=uid::text;
+  update public.reset_requests set status='approved',new_hash=null where user_id=uid;
+ else
+  update public.reset_requests set status='denied',new_hash=null where user_id=uid;
+ end if;
+end $$;
+revoke execute on function public.review_reset(uuid,boolean) from public, anon;
+grant execute on function public.review_reset(uuid,boolean) to authenticated;
