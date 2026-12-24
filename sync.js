@@ -220,13 +220,13 @@ var resets=null;
 function loadResets(){authed('/rest/v1/rpc/admin_reset_requests',{method:'POST',body:'{}'}).then(r=>r.ok?r.json():null).then(j=>{if(j){resets=j;refresh()}}).catch(()=>{})}
 const rsSettings=settings;
 settings=function(){const base=rsSettings();if(S.role!=='admin'||!resets||!resets.length)return base;
- const rows=resets.map(x=>`<tr><td>${esc(showName(x.email))}</td><td>${fmtDT(x.created_at)}</td><td>${x.status==='pending'?L('Wuu sugayaa','Waiting'):x.status==='approved'?L('La oggolaaday','Approved'):L('La diiday','Denied')}</td><td>${x.status==='pending'?`<button class="pri" data-rsok="${esc(x.user_id)}">${L('Oggolow','Approve')}</button> <button class="del" data-rsno="${esc(x.user_id)}">${L('Diid','Deny')}</button>`:''}</td></tr>`).join('');
+ const rows=resets.map(x=>`<tr><td>${esc(showName(x.email))}</td><td>${fmtDT(x.created_at)}</td><td>${x.status==='pending'?L('Wuu sugayaa','Waiting'):x.status==='approved'?L('Furaha waa la badalay','Password changed'):L('La diiday','Denied')}</td><td>${x.status==='pending'?`<button class="pri" data-rsok="${esc(x.user_id)}">${L('Oggolow','Approve')}</button> <button class="del" data-rsno="${esc(x.user_id)}">${L('Diid','Deny')}</button>`:''}</td></tr>`).join('');
  return base+`<div class="card"><h2>${L('Codsiyada furaha cusub','New password requests')}</h2><p class="mut">${L('Hubi qofka (wac ama la hadal) ka hor intaadan oggolaan. Furaha cusub adigu ma arkaysid, wuxuu geli doonaa isagoo isticmaalaya furaha uu doortay.','Confirm the person (call them) before approving. You cannot see the new password; they will sign in with the one they chose.')}</p><div class="scroll"><table><tr><th>${L('Qofka','Person')}</th><th>${L('Goorma','When')}</th><th>${L('Xaalad','Status')}</th><th></th></tr>${rows}</table></div></div>`};
 const rsDash=dash;
 dash=function(){const p=(resets||[]).filter(x=>x.status==='pending');
  return (S.role==='admin'&&p.length?`<div class="note"><a href="#settings" style="color:inherit">${L(`Furo cusub ayaa codsaday: ${esc(p.slice(0,3).map(x=>showName(x.email)).join(', '))}. Riix halkan si aad u xaqiijiso.`,`New password requested: ${esc(p.slice(0,3).map(x=>showName(x.email)).join(', '))}. Tap here to confirm.`)}</a></div>`:'')+rsDash()};
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-rsok],[data-rsno]');if(!b||S.role!=='admin')return;b.disabled=true;
- try{const ok=!!b.dataset.rsok,r=await authed('/rest/v1/rpc/review_reset',{method:'POST',body:JSON.stringify({uid:b.dataset.rsok||b.dataset.rsno,approve:ok})});if(!r.ok)throw 0;msg=ok?L('Furaha cusub waa la oggolaaday. Qofka wuu geli karaa.','Approved. The person can sign in with the new password.'):L('Waa la diiday.','Denied.');loadResets();render()}
+ try{const ok=!!b.dataset.rsok,who=showName((resets||[]).find(x=>x.user_id===(b.dataset.rsok||b.dataset.rsno))?.email||''),r=await authed('/rest/v1/rpc/review_reset',{method:'POST',body:JSON.stringify({uid:b.dataset.rsok||b.dataset.rsno,approve:ok})});if(!r.ok)throw 0;msg=ok?L(`Furaha ${who} waa la badalay. Wuu geli karaa isagoon sugin ogolaansho kale.`,`${who}'s password was changed. They can sign in now with no further approval.`):L(`Codsiga ${who} waa la diiday.`,`${who}'s request was denied.`);loadResets();render()}
  catch(x){msg=L('Lama dhammaystirin. Hubi internetka.','Could not finish. Check your internet.');render()}});
 // ---------- sign out after 15 minutes without use ----------
 const IDLE_MS=(+CFG.idleMinutes||15)*60000;var lastAct=Date.now();
@@ -308,3 +308,8 @@ addEventListener('storage',e=>{if(S&&S.uid&&e.key===CK(S.uid)){const t=S.token,r
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
 setInterval(()=>{if(!document.hidden)sync()},300000);
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+
+// ---------- monthly report as PDF (browser print -> Save as PDF) ----------
+const pdfReports=reports;
+reports=function(){return `<div class="card noprint"><h2>${L('Warbixin PDF ah','PDF report')}</h2><p class="mut">${L('Riix badhanka, kadib dooro "Save as PDF" (Kaydi PDF).','Tap the button, then choose "Save as PDF".')}</p><button class="pri" data-pdf>${L('Daabac / PDF','Print / PDF')}</button></div><div class="printhead"><h1>SheepMaster Pro \u2013 Warsame-Farm</h1><p>${new Date().toISOString().slice(0,10)}</p></div>`+pdfReports()};
+document.addEventListener('click',e=>{if(e.target.closest('[data-pdf]'))window.print()});
